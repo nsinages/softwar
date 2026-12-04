@@ -23,5 +23,5 @@ if (process.env.ALLOW_REAL_DB_TESTS !== '1') {
 const env = { ...process.env, TEST_DATABASE_URL: process.env.DATABASE_URL };
 const u = new URL(process.env.DATABASE_URL);
 console.log(`Testing against Supabase pooler ${u.hostname} as ${decodeURIComponent(u.username).split('.')[0]} (credentials not shown)`);
-const p = spawn(process.execPath, ['--test', '--test-concurrency=1', 'tests/api.test.mjs', 'tests/legacy-agent.test.mjs', 'tests/pi-pairing.test.mjs'], { env, stdio: 'inherit' });
+const p = spawn(process.execPath, ['--test', '--test-concurrency=1', 'tests/api.test.mjs', 'tests/legacy-agent.test.mjs', 'tests/pi-find-ip.test.mjs'], { env, stdio: 'inherit' });
 p.on('exit', (code) => process.exit(code ?? 1));

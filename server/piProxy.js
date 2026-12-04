@@ -34,6 +34,20 @@ function sendJson(res, code, body) {
   res.end(JSON.stringify(body));
 }
 
+/**
+ * Browsers send Origin on cross-site POST/DELETE. Allowed: no Origin (curl, scripts) or the
+ * proxy's own origin (the N-Signage page served by this same server / Vite dev server).
+ */
+function sameOriginOrNone(req) {
+  const origin = req.headers.origin;
+  if (origin === undefined) return true;
+  try {
+    return new URL(origin).host.toLowerCase() === String(req.headers.host || '').toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
 function isAllowedTarget(ip, port) {
   if (!Number.isInteger(port) || port < 1 || port > 65535) return false;
   if (ip.startsWith('127.') || ip.startsWith('169.254.') || ip.startsWith('0.')) return false;
@@ -65,6 +79,11 @@ export function piProxyHandler(req, res) {
   const method = req.method || 'GET';
   if (!['GET', 'HEAD', 'POST', 'DELETE'].includes(method)) {
     sendJson(res, 405, { error: 'Method not allowed' });
+    return;
+  }
+  if (!sameOriginOrNone(req) && method !== 'GET' && method !== 'HEAD') {
+    // A page on another website must not upload to / delete from Pis through this proxy (CSRF)
+    sendJson(res, 403, { error: 'Request origin not allowed' });
     return;
   }
 

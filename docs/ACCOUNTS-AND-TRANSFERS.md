@@ -178,7 +178,36 @@ browser                         API                                   Pi (agent 
 - **Public vs private relay** (`NSIGNAGE_BLOB_ACCESS`):
   - **public** (default, required today): agent 1.0 only downloads from `*.public.blob.vercel-storage.com`. Anyone holding the URL could read the file until it is deleted. The URL is unguessable (random 128-bit transfer ID plus a random suffix), given only to the Pi, and deleted after delivery or within 48 h.
   - **private:** needs a private Blob store **and** Pis that announce `private-blob` (agent 2). The Pi gets a presigned GET URL valid for 30 minutes on each sync. Displays without support are refused with "software update needed". Covered by tests using a stand-in Blob API, but **not tested against a real private Vercel Blob store.**
-- **Previews:** previously the cloud copies of uploaded files doubled as previews. Files sent through the new flow have no cloud copy once delivered, so the hosted Media page shows a file icon for them. Thumbnails from the Pi are a possible later feature.
+- **Previews:** previously the cloud copies of uploaded files doubled as previews. Files sent through the new flow have no cloud copy once delivered. Image thumbnails now come straight from the Pi (section 4a); videos still show a file icon.
+
+## 4a. Image thumbnails for cloud displays (receiver 1.2.0)
+
+```
+browser ── POST /api/transfer?action=thumbs {deviceId, epk, names} ──► website
+            website: logged-in owner of the Pi? receiver ready and ≥ 1.2.0? name reported by the Pi
+            and an image? → one Ed25519 ticket per name {typ:"thumb", aud:<device>, name, epk:<hash>}, 2 min
+browser ── GET https://p-<id>.nsinages.in/v1/thumb/<name>  (Authorization: Bearer <ticket>, X-NS-EPK) ──►
+            Cloudflare edge ──tunnel──► cloudflared on the Pi ──plain HTTP──► receiver on 127.0.0.1:8090
+            receiver: verifies the ticket, opens media/<name> (image, regular file, no symlink, magic bytes),
+            downscales to 480 px (Pillow) or sends the original (≤ 16 MiB), encrypts it to the browser key
+browser ◄── iv ‖ AES-256-GCM ciphertext, X-NS-Type ── decrypts, shows it as an in-memory blob: URL
+```
+
+- **What is end-to-end encrypted, and what is not.** HTTPS from the browser ends at **Cloudflare's edge**, where Cloudflare decrypts it. The tunnel carries it to `cloudflared` on the Pi, which forwards **plain HTTP** to the receiver on 127.0.0.1. HTTPS alone is therefore **not** end-to-end: Cloudflare could read anything sent that way. For thumbnails, the Pi encrypts every reply itself:
+  - the key comes from ECDH between the receiver key pinned by the website and a one-time browser key, through HKDF-SHA256 with info `nsignage-thumb-v1|<device>`;
+  - the cipher is AES-256-GCM with a random IV;
+  - the AAD binds the display, the file name and the image type.
+
+  Cloudflare and the website see only ciphertext, and a reply cannot be swapped for another file or display. The image type and file name are not secret: the name is in the URL, and the type is in a header.
+- **Ownership and isolation.** Tickets are signed only after `requireOwnedDevice`; for anyone else, the website returns 404 `not-owner` and no receiver address. A ticket is valid only for one display, one file name and one browser key, for 2 minutes. A copied ticket is useless without the browser's private key. Upload tickets and thumbnail tickets are not interchangeable.
+- **No website media.** The website receives only file names and a public key, and stores nothing. Thumbnails exist only in the browser's memory, and are cleared on logout or page reload. The Pi caches up to 24 MiB of rendered thumbnails in RAM.
+- **Fallbacks.** The card shows the image icon, with the reason in its tooltip, when:
+  - the receiver is not installed, offline, older than 1.2.0, or has a pending key change;
+  - the image is too large to preview without Pillow;
+  - the reply fails decryption.
+
+  Failed thumbnails are retried after 60 s, for example on Refresh. LAN-mode devices still load `/pi-proxy/.../media/<name>` as before.
+- **Pillow** (`sudo apt install python3-pil`) is optional but recommended: without it, the original file is sent (≤ 16 MiB), and larger images fall back to the icon.
 
 ## 5. API reference (new or changed)
 

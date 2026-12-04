@@ -141,6 +141,23 @@ export function bearerSecret(req) {
 
 const ms = (d) => (d instanceof Date ? d.getTime() : d ? new Date(d).getTime() : null);
 
+export const ORIENTATIONS = ['landscape', 'portrait'];
+
+const num = (v) => (v === null || v === undefined ? null : Number(v));
+
+/**
+ * Storage the Pi last reported, or null when there is none / it is inconsistent.
+ * usedBytes is null for agents that report only free/total (the UI then says the value is approximate).
+ */
+function storageFromRow(r) {
+  const totalBytes = num(r.storage_total_bytes);
+  const freeBytes = num(r.storage_free_bytes);
+  if (!Number.isSafeInteger(totalBytes) || totalBytes <= 0 || !Number.isSafeInteger(freeBytes) || freeBytes < 0) return null;
+  let usedBytes = num(r.storage_used_bytes);
+  if (!Number.isSafeInteger(usedBytes) || usedBytes < 0 || usedBytes > totalBytes) usedBytes = null;
+  return { usedBytes, freeBytes, totalBytes };
+}
+
 /** nsignage.devices row → the device object used by the API code. */
 export function deviceFromRow(r) {
   if (!r) return null;
@@ -159,7 +176,9 @@ export function deviceFromRow(r) {
     agentVersion: r.agent_version || null,
     protocol: r.agent_protocol || 1,
     capabilities: r.capabilities || [],
-    storage: r.storage_total_bytes ? { freeBytes: r.storage_free_bytes, totalBytes: r.storage_total_bytes } : null,
+    storage: storageFromRow(r),
+    orientation: ORIENTATIONS.includes(r.display_orientation) ? r.display_orientation : 'landscape',
+    reportedOrientation: ORIENTATIONS.includes(r.reported_orientation) ? r.reported_orientation : null,
     media: r.media || [],
     mediaHash: r.media_hash || null,
     currentMedia: r.current_media || null,
@@ -199,7 +218,11 @@ export function publicView(device, now = Date.now()) {
     lastSeen: device.lastSeen || null,
     agentVersion: device.agentVersion || null,
     capabilities: device.capabilities || [],
-    storage: device.storage || null,
+    // Storage only while the Pi is online: an old report may be badly out of date, so the UI
+    // says "Storage unavailable" instead of showing stale numbers
+    storage: !saved && isOnline(device, now) ? device.storage || null : null,
+    orientation: device.orientation || 'landscape',
+    reportedOrientation: device.reportedOrientation || null,
     method: 'cloud',
   };
 }
@@ -209,7 +232,7 @@ export function hasCapability(device, name) {
 }
 
 // Capabilities a Pi agent may announce (protocol 2+). Unknown values are dropped.
-export const KNOWN_CAPABILITIES = ['sha256', 'range-resume', 'private-blob', 'pairing', 'progress', 'storage'];
+export const KNOWN_CAPABILITIES = ['sha256', 'range-resume', 'private-blob', 'pairing', 'progress', 'storage', 'orientation'];
 
 // ---- Validation of what a Pi reports ----------------------------------------
 
@@ -238,9 +261,13 @@ export function cleanReport(body) {
     : [];
   const s = body.storage;
   const storage = s && Number.isSafeInteger(s.freeBytes) && s.freeBytes >= 0 && Number.isSafeInteger(s.totalBytes) && s.totalBytes > 0
-    ? { freeBytes: s.freeBytes, totalBytes: s.totalBytes }
+    ? { freeBytes: s.freeBytes, totalBytes: s.totalBytes, usedBytes: null }
     : null;
-  return { username, hostname, localIp, port, media, currentMedia, agentVersion, protocol, capabilities, storage };
+  // usedBytes (agent 2.1-ns2+): optional; dropped when it cannot be right (never invented from free/total)
+  if (storage && Number.isSafeInteger(s.usedBytes) && s.usedBytes >= 0 && s.usedBytes <= s.totalBytes) storage.usedBytes = s.usedBytes;
+  // Orientation the Pi has saved for its player (agents with the 'orientation' capability)
+  const reportedOrientation = ORIENTATIONS.includes(body.display?.orientation) ? body.display.orientation : null;
+  return { username, hostname, localIp, port, media, currentMedia, agentVersion, protocol, capabilities, storage, reportedOrientation };
 }
 
 const SHA256_RX = /^[a-f0-9]{64}$/;

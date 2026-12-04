@@ -7,7 +7,6 @@ import {
   Tv,
   CheckCircle2,
   AlertCircle,
-  Film,
   Plus,
   RotateCw,
   Clock,
@@ -28,11 +27,6 @@ export default function Dashboard({ user, onLogout }) {
   const onlineDevices = devices.filter(d => isOnline(d, statusMap));
   // saved records (name + IP, not connected yet) are neither online nor offline
   const offlineDevices = devices.filter(d => isOffline(d, statusMap));
-  const totalMediaFiles = useMemo(() => {
-    return Object.values(statusMap).reduce((acc, curr) => {
-      return acc + (curr?.data?.media_count || 0);
-    }, 0);
-  }, [statusMap]);
 
   return (
     <div>
@@ -129,18 +123,6 @@ export default function Dashboard({ user, onLogout }) {
           </div>
         </div>
 
-        <div className="stat-card info">
-          <div className="stat-content">
-            <span className="stat-label">Media Files</span>
-            <div className="stat-value" style={{ color: 'var(--info)' }}>
-              {totalMediaFiles}
-            </div>
-            <span className="stat-subtext">Stored on active Pis</span>
-          </div>
-          <div className="stat-icon-wrapper">
-            <Film size={22} />
-          </div>
-        </div>
       </div>
 
       {/* Devices Section */}

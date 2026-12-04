@@ -1,7 +1,7 @@
 // =============================================
 // N Signage — Media Library Page
 // =============================================
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   Film,
@@ -41,14 +41,18 @@ export default function Media() {
   const [filterType, setFilterType] = useState('all');
   const [searchQ, setSearchQ] = useState('');
 
+  const fetchSeq = useRef(0);
   const fetchAll = useCallback(async () => {
     if (!selectedDevice) return;
+    const seq = ++fetchSeq.current;
     setLoading(true);
     setError('');
     const [statusResult, mediaResult] = await Promise.all([
       getPiStatus(selectedDevice),
       getPiMedia(selectedDevice),
     ]);
+    // another display was selected (or a newer refresh started) meanwhile: never show its files under this one
+    if (seq !== fetchSeq.current) return;
     setPiStatus(statusResult);
     if (!mediaResult.ok) {
       setError(mediaResult.error);
@@ -402,7 +406,11 @@ export default function Media() {
               </button>
             </div>
 
-            {/\.(jpg|jpeg|png|gif|webp)$/i.test(previewMedia.filename || previewMedia.name) ? (
+            {!previewUrl ? (
+              <div style={{ padding: 'var(--space-6)', color: 'var(--text-muted)', fontSize: 'var(--text-sm)', textAlign: 'center' }}>
+                Preview is not available for this file yet.
+              </div>
+            ) : /\.(jpg|jpeg|png|gif|webp)$/i.test(previewMedia.filename || previewMedia.name) ? (
               <img
                 src={previewUrl}
                 alt="Full Preview"

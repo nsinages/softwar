@@ -23,6 +23,19 @@ Every request is checked; CORS is not relied on:
   file     total size and SHA-256 before saving; never overwrites an existing file
 Crypto must match shared/e2eCrypto.js.
 
+Read-only image thumbnails (GET /v1/thumb/<file name>, receiver 1.2.0):
+  ticket   same Ed25519 website signature, typ == "thumb", audience == this Pi, file name ==
+           URL name, lifetime <= 5 min, SHA-256(browser key) == X-NS-EPK. The website signs
+           it only for the logged-in owner of this Pi and only for names this Pi reported.
+  file     image extensions only, a plain file directly inside media/ (no directories,
+           hidden files or symlinks), content must look like the image type
+  reply    downscaled to 480 px when Pillow is installed (else the original, <= 16 MiB),
+           AES-256-GCM encrypted to the browser's one-time key (HKDF info
+           "nsignage-thumb-v1|<device>"), random 12-byte IV, AAD binds device, name and
+           type. Cloudflare terminates TLS at its edge and the tunnel delivers plain HTTP
+           to 127.0.0.1, so without this layer Cloudflare could read the image; with it,
+           Cloudflare only sees ciphertext. Crypto must match shared/thumbCrypto.js.
+
 Env (/etc/n-signage-upload.env):
   NSIGNAGE_UPLOAD_HOSTNAME   p-<16 hex>.nsinages.in  (this Pi's tunnel hostname)
   NSIGNAGE_CLOUD_URL         default https://software.nsinages.in
@@ -32,17 +45,20 @@ Env (/etc/n-signage-upload.env):
 """
 import base64
 import hashlib
+import io
 import json
 import logging
 import os
 import re
 import shutil
 import ssl
+import stat
 import sys
 import tempfile
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -53,7 +69,12 @@ from cryptography.hazmat.primitives.asymmetric import ec, ed25519
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-VERSION = '1.1.0'
+try:  # optional: real downscaled thumbnails (apt install python3-pil); without it originals <= 16 MiB are sent
+    from PIL import Image, ImageOps
+except ImportError:  # pragma: no cover - depends on the Pi
+    Image = ImageOps = None
+
+VERSION = '1.2.0'
 BASE = Path(os.environ.get('NSIGNAGE_HOME') or '/home/ns/n-signage')
 MEDIA = BASE / 'media'
 DATA = BASE / 'data'
@@ -84,6 +105,16 @@ DEVICE_RX = re.compile(r'^[0-9a-f]{16}$')
 TICKET_RX = re.compile(r'^nst1\.([A-Za-z0-9_-]{10,2000})\.([A-Za-z0-9_-]{80,90})$')
 CHUNK_PATH = re.compile(r'^/v1/transfers/([A-Za-z0-9_-]{22})/chunks/(\d{1,7})$')
 STATUS_PATH = re.compile(r'^/v1/transfers/([A-Za-z0-9_-]{22})$')
+THUMB_PATH = re.compile(r'^/v1/thumb/([^/?#]{1,600})$')
+THUMB_TICKET_LIFE = 300
+THUMB_PX = 480
+MAX_THUMB_SOURCE = 64 * MiB        # largest original Pillow is asked to read
+MAX_THUMB_PASSTHROUGH = 16 * MiB   # largest original sent as-is (no Pillow, or Pillow could not read it)
+MAX_THUMB_PIXELS = 60_000_000
+THUMB_CACHE_BYTES = 24 * MiB
+MAX_CONCURRENT_THUMBS = 2
+IMAGE_TYPES = {'jpg': 'image/jpeg', 'jpeg': 'image/jpeg', 'png': 'image/png', 'gif': 'image/gif',
+               'webp': 'image/webp', 'bmp': 'image/bmp'}
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s [%(levelname)s] %(message)s')
 log = logging.getLogger('n-signage-upload')
@@ -109,6 +140,31 @@ def b64u_encode(b):
 
 def allowed_name(name):
     return '.' in name and name.rsplit('.', 1)[-1].lower() in EXTENSIONS
+
+
+def image_signature_ok(ext, head):
+    """The first bytes must match the extension (a renamed non-image is not served)."""
+    if ext in ('jpg', 'jpeg'):
+        return head.startswith(b'\xff\xd8\xff')
+    if ext == 'png':
+        return head.startswith(b'\x89PNG\r\n\x1a\n')
+    if ext == 'gif':
+        return head[:6] in (b'GIF87a', b'GIF89a')
+    if ext == 'webp':
+        return head[:4] == b'RIFF' and head[8:12] == b'WEBP'
+    if ext == 'bmp':
+        return head[:2] == b'BM'
+    return False
+
+
+def thumb_aad(device_id, name, mime):
+    return f'nsignage-thumb-v1|{device_id}|{name}|{mime}'.encode()
+
+
+class Thumb:
+    """An encrypted thumbnail reply (binary, not JSON)."""
+    def __init__(self, mime, body):
+        self.mime, self.body = mime, body
 
 
 def safe_filename(value):
@@ -176,6 +232,9 @@ class Receiver:
         self.cloud = cloud or self._cloud_post
         self.key_cache = {}
         self.last_key_refresh = 0.0
+        self.thumb_slots = threading.BoundedSemaphore(MAX_CONCURRENT_THUMBS)
+        self.thumb_cache = {}
+        self.thumb_cache_guard = threading.Lock()
 
     # --- read-only access to the installed agent's identity ---
     @staticmethod
@@ -265,7 +324,8 @@ class Receiver:
         return r
 
     # --- tickets ---
-    def verify_ticket(self, token, tid, epk_b64):
+    def _signed_claims(self, token):
+        """Claims of a ticket signed by the website (signature and format only)."""
         m = TICKET_RX.fullmatch(token or '')
         if not m:
             raise ReceiverError(401, 'bad-ticket', 'Missing or malformed ticket')
@@ -291,6 +351,10 @@ class Receiver:
             key.verify(sig, f'nst1.{m.group(1)}'.encode())
         except InvalidSignature:
             raise ReceiverError(401, 'bad-ticket', 'Ticket signature is not valid')
+        return claims
+
+    def verify_ticket(self, token, tid, epk_b64):
+        claims = self._signed_claims(token)
         ints = {k: claims.get(k) for k in ('iat', 'nbf', 'exp', 'dl', 'size', 'chunk')}
         if any(not isinstance(v, int) or isinstance(v, bool) for v in ints.values()):
             raise ReceiverError(401, 'bad-ticket', 'Ticket fields missing')
@@ -340,6 +404,127 @@ class Receiver:
             self.key_cache[cache_key] = k
         return k
 
+    # --- read-only thumbnails ---
+    def verify_thumb_ticket(self, token, name, epk_b64):
+        claims = self._signed_claims(token)
+        ints = {k: claims.get(k) for k in ('iat', 'nbf', 'exp')}
+        if any(not isinstance(v, int) or isinstance(v, bool) for v in ints.values()):
+            raise ReceiverError(401, 'bad-ticket', 'Ticket fields missing')
+        if claims.get('v') != 1 or claims.get('iss') != 'nsignage' or claims.get('typ') != 'thumb':
+            raise ReceiverError(401, 'bad-ticket', 'Not a thumbnail ticket')
+        if claims.get('aud') != self.device_id:
+            raise ReceiverError(403, 'wrong-device', 'This ticket is for another display')
+        if claims.get('name') != name:
+            raise ReceiverError(403, 'wrong-file', 'This ticket is for another file')
+        if ints['exp'] - ints['iat'] > THUMB_TICKET_LIFE:
+            raise ReceiverError(401, 'bad-ticket', 'Ticket lifetime not allowed')
+        now = self.now()
+        if now < ints['nbf'] - CLOCK_SKEW:
+            raise ReceiverError(401, 'ticket-not-yet-valid', 'Ticket not valid yet')
+        if now > ints['exp'] + CLOCK_SKEW:
+            raise ReceiverError(401, 'ticket-expired', 'Ticket expired')
+        try:
+            epk_raw = b64u_decode(epk_b64 or '')
+        except ValueError:
+            epk_raw = b''
+        if len(epk_raw) != 65 or epk_raw[0] != 4 or claims.get('epk') != hashlib.sha256(epk_raw).hexdigest():
+            raise ReceiverError(403, 'wrong-key', 'Encryption key does not match the ticket')
+        return claims, epk_raw
+
+    def thumb_key(self, epk_raw):
+        cache_key = ('thumb', epk_raw)
+        k = self.key_cache.get(cache_key)
+        if k is None:
+            try:
+                peer = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), epk_raw)
+            except ValueError:
+                raise ReceiverError(400, 'wrong-key', 'Invalid encryption key')
+            k = HKDF(algorithm=hashes.SHA256(), length=32, salt=b'nsignage-thumb-v1',
+                     info=f'nsignage-thumb-v1|{self.device_id}'.encode()).derive(self.key.exchange(ec.ECDH(), peer))
+            if len(self.key_cache) > 32:
+                self.key_cache.clear()
+            self.key_cache[cache_key] = k
+        return k
+
+    @staticmethod
+    def thumb_name(raw):
+        """File name from the URL; only a plain image name inside media/ is accepted."""
+        try:
+            name = urllib.parse.unquote(raw, errors='strict')
+        except UnicodeDecodeError:
+            name = ''
+        ext = name.rsplit('.', 1)[-1].lower() if '.' in name else ''
+        if not name or safe_filename(name) != name or ext not in IMAGE_TYPES:
+            raise ReceiverError(400, 'bad-name', 'Only image files in the media folder can be previewed')
+        return name, ext
+
+    @staticmethod
+    def _open_media(name):
+        """Open media/<name> read-only: a regular file, not a symlink, really inside media/."""
+        path = MEDIA / name
+        try:
+            if os.path.islink(path) or os.path.dirname(os.path.realpath(path)) != os.path.realpath(MEDIA):
+                raise ReceiverError(404, 'not-found', 'File not found')
+            fd = os.open(path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_BINARY', 0))
+        except OSError:
+            raise ReceiverError(404, 'not-found', 'File not found')
+        f = os.fdopen(fd, 'rb')
+        st = os.fstat(f.fileno())
+        if not stat.S_ISREG(st.st_mode):
+            f.close()
+            raise ReceiverError(404, 'not-found', 'File not found')
+        return f, st
+
+    @staticmethod
+    def _render(f, ext, size):
+        """(mime, bytes): a downscaled copy when Pillow can make one, else the original."""
+        if Image is not None and size <= MAX_THUMB_SOURCE:
+            try:
+                with Image.open(f) as im:
+                    if im.width * im.height > MAX_THUMB_PIXELS:
+                        raise ValueError('image too large to decode safely')
+                    im.draft('RGB', (THUMB_PX, THUMB_PX))   # fast JPEG decode at reduced size
+                    out = ImageOps.exif_transpose(im)
+                    out.thumbnail((THUMB_PX, THUMB_PX))
+                    alpha = out.mode in ('RGBA', 'LA') or (out.mode == 'P' and 'transparency' in out.info)
+                    buf = io.BytesIO()
+                    if alpha:
+                        out.convert('RGBA').save(buf, 'PNG')
+                        return 'image/png', buf.getvalue()
+                    out.convert('RGB').save(buf, 'JPEG', quality=80)
+                    return 'image/jpeg', buf.getvalue()
+            except Exception as e:  # unreadable or unsupported: try the original
+                log.info('Thumbnail could not be generated (%s); sending the original if small enough', type(e).__name__)
+                f.seek(0)
+        if size > MAX_THUMB_PASSTHROUGH:
+            raise ReceiverError(422, 'thumb-unavailable', 'This image is too large to preview')
+        return IMAGE_TYPES[ext], f.read(MAX_THUMB_PASSTHROUGH + 1)
+
+    def thumbnail(self, raw_name, token, epk_b64):
+        name, ext = self.thumb_name(raw_name)
+        _, epk_raw = self.verify_thumb_ticket(token, name, epk_b64)
+        f, st = self._open_media(name)
+        with f:
+            if not image_signature_ok(ext, f.read(16)):
+                raise ReceiverError(415, 'not-an-image', 'The file content is not a valid image')
+            f.seek(0)
+            cache_key = (name, st.st_size, st.st_mtime_ns)
+            with self.thumb_cache_guard:
+                hit = self.thumb_cache.get(cache_key)
+            if hit is None:
+                with self.thumb_slots:
+                    hit = self._render(f, ext, st.st_size)
+                with self.thumb_cache_guard:
+                    total = sum(len(v[1]) for v in self.thumb_cache.values())
+                    while self.thumb_cache and total + len(hit[1]) > THUMB_CACHE_BYTES:
+                        total -= len(self.thumb_cache.pop(next(iter(self.thumb_cache)))[1])
+                    if len(hit[1]) <= THUMB_CACHE_BYTES:
+                        self.thumb_cache[cache_key] = hit
+        mime, plain = hit
+        iv = os.urandom(12)
+        body = iv + AESGCM(self.thumb_key(epk_raw)).encrypt(iv, plain, thumb_aad(self.device_id, name, mime))
+        return Thumb(mime, body)
+
     # --- per-transfer state ---
     def lock_for(self, tid):
         with self.locks_guard:
@@ -382,7 +567,12 @@ class Receiver:
     def view(self, st):
         if not st:
             return {'nextIndex': 0, 'receivedBytes': 0, 'state': 'new'}
-        out = {'nextIndex': st['next'], 'receivedBytes': st['received'], 'state': st['status']}
+        nxt = st['next']
+        if st['status'] == 'receiving' and st['received'] >= st['size'] and nxt > 0:
+            # every byte is here but saving did not finish (e.g. the website was briefly unreachable
+            # at the final check): ask for the last chunk again, whose identical retry finishes it
+            nxt -= 1
+        out = {'nextIndex': nxt, 'receivedBytes': st['received'], 'state': st['status']}
         if st['status'] == 'done':
             out.update({'done': True, 'savedAs': st['saved_as'], 'sha256': st['sha256']})
         return out
@@ -444,7 +634,11 @@ class Receiver:
                 if index == st['next'] - 1:
                     if digest != st['last_digest']:
                         raise ReceiverError(409, 'out-of-order', f"Expected chunk {st['next']}", {'nextIndex': st['next']})
-                    return 200, self.view(st)   # identical retry of the last chunk
+                    if st['received'] < size:
+                        return 200, self.view(st)   # identical retry of the last chunk
+                    # identical retry of the FINAL chunk: an earlier finish was interrupted; finish now
+                    del plain
+                    return self.finish(st, claims)
                 hasher = self.hasher_for(st)
                 with self.part_path(tid).open('ab') as out:
                     out.write(plain)
@@ -463,7 +657,7 @@ class Receiver:
 
     def finish(self, st, claims):
         tid = st['tid']
-        actual = self.hashers[tid][0].hexdigest()
+        actual = self.hasher_for(st).hexdigest()   # rebuilt from the .part file after a restart
         if actual != st['sha256'] or self.part_path(tid).stat().st_size != st['size']:
             self.fail(st, 'checksum-mismatch', 'The received file does not match its checksum')
             raise ReceiverError(422, 'checksum-mismatch', 'The received file does not match its checksum')
@@ -570,6 +764,18 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _send_thumb(self, t):
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/octet-stream')   # ciphertext; the image type is in X-NS-Type
+        self.send_header('Content-Length', str(len(t.body)))
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        self.send_header('X-NS-Type', t.mime)
+        self._cors()
+        self.send_header('Access-Control-Expose-Headers', 'X-NS-Type')
+        self.end_headers()
+        self.wfile.write(t.body)
+
     def _health(self):
         """Public diagnostics for the website's readiness check, readable from any origin (no secrets, no
         device id). The fingerprint lets the browser detect a tunnel hostname that leads to the wrong Pi;
@@ -610,10 +816,13 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if not self._origin_ok():
                 raise ReceiverError(403, 'origin', 'Origin not allowed')
-            status, body = fn()
+            result = fn()
+            if isinstance(result, Thumb):
+                return self._send_thumb(result)
+            status, body = result
             self._send(status, {'ok': True, **body})
         except ReceiverError as e:
-            if e.status >= 500 or e.reason in ('decrypt-failed', 'wrong-device', 'bad-ticket'):
+            if e.status >= 500 or e.reason in ('decrypt-failed', 'wrong-device', 'bad-ticket', 'wrong-file', 'bad-name'):
                 log.warning('Refused %s %s: %s', self.command, self.path, e.reason)
             self._drain()
             # a refused PUT may leave unread body bytes on the connection: never reuse it
@@ -645,6 +854,9 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split('?')[0]
         if path == '/v1/health':
             return self._health()
+        t = THUMB_PATH.fullmatch(path)
+        if t:
+            return self._run(lambda: self.receiver.thumbnail(t.group(1), self._auth(), self.headers.get('X-NS-EPK')))
         m = STATUS_PATH.fullmatch(path)
         if not m:
             return self._send(404, {'ok': False, 'reason': 'not-found'})

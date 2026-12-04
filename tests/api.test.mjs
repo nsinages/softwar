@@ -448,6 +448,18 @@ test('legacy (pre-accounts) devices: verified one-time link, never automatic', a
   assert.equal(kept.n, 1);
 });
 
+test('new device registrations are capped per network; known Pis keep syncing', async () => {
+  const ip = `203.0.113.${Math.floor(Math.random() * 200) + 1}`;
+  const first = new Pi(ip);
+  assert.equal((await first.sync()).status, 200);
+  for (let i = 1; i < 30; i += 1) assert.equal((await new Pi(ip).sync()).status, 200, `registration ${i + 1}`);
+  const flood = await new Pi(ip).sync();
+  assert.equal(flood.status, 429, 'the 31st new device id from one network in an hour is refused');
+  assert.equal(flood.body.reason, 'rate-limited');
+  assert.equal((await first.sync()).status, 200, 'an already registered Pi on that network is not limited');
+  assert.equal((await new Pi(`${ip.split('.').slice(0, 3).join('.')}.250`).sync()).status, 200, 'another network is unaffected');
+});
+
 test('re-flashed Pi cannot take over a claimed device id; removal lets it re-register', async () => {
   const { owner, pi } = await ownerWithPi('ivan');
   const impostor = new Pi(pi.ip); impostor.deviceId = pi.deviceId;
@@ -860,6 +872,140 @@ test('Enter IP manually (hosted): the IP only narrows the search; the Pi must ch
   // no Pi answering: "Save without connecting" keeps it saved, never verified
   const saved = await save(away, { name: 'Unreachable Screen', ip: '192.168.1.73', hostname: 'ns003' });
   assert.equal(saved.status, 200); assert.equal(saved.body.verified, false); assert.equal(saved.body.device.registration, 'saved');
+});
+
+// ---- display orientation + storage (migration 4, agent 2.1-ns2) ----------------------
+const V21NS2 = { agentVersion: '2.1-ns2', protocol: 2, capabilities: ['sha256', 'range-resume', 'progress', 'storage', 'orientation'] };
+const GiB = 1024 ** 3;
+const listed = async (client, pi) => (await client.call(devices)).body.devices.find((d) => d.deviceId === pi.deviceId);
+const setOrientation = (client, pi, orientation) => client.call(devices, { method: 'PATCH', query: { deviceId: pi.deviceId }, body: { orientation } });
+
+test('orientation: defaults to landscape, persists per Pi, reaches the right Pi on sync, Pi confirms it', async () => {
+  const { owner, pi } = await ownerWithPi('orient1', V21NS2);
+  assert.equal((await listed(owner, pi)).orientation, 'landscape');
+  assert.deepEqual((await pi.sync()).body.display, { orientation: 'landscape' });
+
+  // A second Pi in the same account keeps its own setting
+  const pi2 = new Pi(owner.ip, V21NS2);
+  assert.equal((await pi2.sync()).status, 200);
+  assert.equal((await claimViaFind(owner, pi2)).status, 200);
+
+  const r = await setOrientation(owner, pi, 'portrait');
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.device.orientation, 'portrait');
+  assert.equal(r.body.device.name, 'Shop Display', 'name untouched by an orientation-only change');
+
+  // Persisted server-side (a fresh session = refresh / logout-login sees the same value)
+  const again = new Client('orient1-again', owner.ip);
+  assert.equal((await again.call(auth, { method: 'POST', query: { action: 'login' }, body: { username: 'orient1', password: PASSWORD } })).status, 200);
+  assert.equal((await listed(again, pi)).orientation, 'portrait');
+  assert.equal((await listed(again, pi2)).orientation, 'landscape');
+
+  // Delivered to that Pi only; pending until the Pi reports it back
+  assert.equal((await listed(owner, pi)).reportedOrientation, null);
+  assert.deepEqual((await pi.sync()).body.display, { orientation: 'portrait' });
+  assert.deepEqual((await pi2.sync()).body.display, { orientation: 'landscape' });
+  await pi.sync({ display: { orientation: 'portrait' } });
+  assert.equal((await listed(owner, pi)).reportedOrientation, 'portrait');
+
+  // Back to landscape
+  assert.equal((await setOrientation(owner, pi, 'landscape')).status, 200);
+  assert.deepEqual((await pi.sync()).body.display, { orientation: 'landscape' });
+
+  // Strict validation, nothing guessed
+  for (const bad of ['sideways', 'Portrait', '', null, 90]) {
+    const b = await setOrientation(owner, pi, bad);
+    assert.equal(b.status, 400, `rejects ${JSON.stringify(bad)}`);
+    assert.equal(b.body.reason, 'bad-orientation');
+  }
+  assert.equal((await listed(owner, pi)).orientation, 'landscape');
+});
+
+test('orientation: kept while the Pi is offline and applied when it reconnects; old agents just ignore it', async () => {
+  const { owner, pi } = await ownerWithPi('orient2'); // agent 1.0: no orientation capability
+  await sql((t) => t`update nsignage.devices set last_seen_at = now() - interval '1 hour' where id = ${pi.deviceId}`);
+  assert.equal((await listed(owner, pi)).online, false);
+  assert.equal((await setOrientation(owner, pi, 'portrait')).status, 200, 'can be changed while the Pi is offline');
+  const s = await pi.sync(); // reconnects
+  assert.equal(s.status, 200);
+  assert.deepEqual(s.body.display, { orientation: 'portrait' });
+  const d = await listed(owner, pi);
+  assert.equal(d.reportedOrientation, null, 'an old agent reports nothing (UI says it applies after the agent update)');
+  assert.ok(!d.capabilities.includes('orientation'));
+});
+
+test('orientation: customer isolation, saved records, reset on removal; a Pi cannot change the setting', async () => {
+  const { owner, pi } = await ownerWithPi('orient3', V21NS2);
+  const mallory = new Client('orient3m', owner.ip);
+  await register(mallory, 'orient3m');
+  assert.equal((await setOrientation(mallory, pi, 'portrait')).status, 404, 'another account cannot change it');
+  assert.equal((await listed(owner, pi)).orientation, 'landscape');
+
+  // The Pi may report what it applied, but can never change the customer's choice (DB guard)
+  await pi.sync({ display: { orientation: 'portrait' } });
+  assert.equal((await listed(owner, pi)).orientation, 'landscape');
+  await assert.rejects(
+    db.asDevice(pi.deviceId, (t) => t`update nsignage.devices set display_orientation = 'portrait' where id = ${pi.deviceId}`),
+    /not allowed/i,
+  );
+  // (the same device context may still report its own state: proves the guard, not RLS, refused it)
+  await db.asDevice(pi.deviceId, (t) => t`update nsignage.devices set reported_orientation = 'landscape' where id = ${pi.deviceId}`);
+  assert.equal((await listed(owner, pi)).orientation, 'landscape');
+  // ...and a customer can never forge what the Pi reports
+  const [{ owner_id: ownerId }] = await sql((t) => t`select owner_id from nsignage.devices where id = ${pi.deviceId}`);
+  await assert.rejects(db.asUser(ownerId, (t) => t`update nsignage.devices set storage_used_bytes = 1 where id = ${pi.deviceId}`), /not allowed/i);
+  await assert.rejects(db.asUser(ownerId, (t) => t`update nsignage.devices set reported_orientation = 'portrait' where id = ${pi.deviceId}`), /not allowed/i);
+
+  // Saved (name + IP) record: orientation is stored and applies once connected
+  const saved = await owner.call(devices, { method: 'POST', query: { action: 'save' }, body: { name: 'Lobby', ip: '10.1.2.3' } });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  const sid = saved.body.device.deviceId;
+  created.devices.add(sid);
+  const ps = await owner.call(devices, { method: 'PATCH', query: { deviceId: sid }, body: { orientation: 'portrait' } });
+  assert.equal(ps.status, 200, JSON.stringify(ps.body));
+  assert.equal(ps.body.device.orientation, 'portrait');
+
+  // Removal resets it: the next owner of this Pi does not inherit the setting
+  await setOrientation(owner, pi, 'portrait');
+  assert.equal((await owner.call(devices, { method: 'DELETE', query: { deviceId: pi.deviceId } })).status, 200);
+  const [row] = await sql((t) => t`select display_orientation from nsignage.devices where id = ${pi.deviceId}`);
+  assert.equal(row.display_orientation, 'landscape');
+});
+
+test('storage: the Pi own filesystem report, per device, only while online, never invented', async () => {
+  const { owner, pi } = await ownerWithPi('storage1', V21NS2);
+  const pi2 = new Pi(owner.ip, V21NS2);
+  await pi2.sync();
+  await claimViaFind(owner, pi2);
+
+  const total = Math.round(14.7 * GiB); const used = Math.round(5.2 * GiB); const free = total - used - 700 * 1024 ** 2;
+  await pi.sync({ storage: { totalBytes: total, usedBytes: used, freeBytes: free } });
+  await pi2.sync({ storage: { totalBytes: 29 * GiB, usedBytes: 3 * GiB, freeBytes: 25 * GiB } });
+  assert.deepEqual((await listed(owner, pi)).storage, { totalBytes: total, usedBytes: used, freeBytes: free });
+  assert.equal((await listed(owner, pi2)).storage.totalBytes, 29 * GiB, 'each Pi reports independently');
+  const st = await owner.call(device, { query: { deviceId: pi.deviceId, action: 'status' } });
+  assert.equal(st.body.data.storage.usedBytes, used);
+  assert.ok(!JSON.stringify(st.body).includes('/home/'), 'no filesystem paths exposed');
+
+  // Invalid reports are dropped, not stored as zeros
+  await pi.sync({ storage: { totalBytes: 0, usedBytes: 0, freeBytes: 0 } });
+  assert.equal((await listed(owner, pi)).storage, null);
+  await pi.sync({ storage: { totalBytes: total, usedBytes: total + 1, freeBytes: 5 } });
+  assert.deepEqual((await listed(owner, pi)).storage, { totalBytes: total, usedBytes: null, freeBytes: 5 }, 'impossible used value dropped');
+  await pi.sync({}); // agent sent no storage at all
+  assert.equal((await listed(owner, pi)).storage, null);
+
+  // Offline Pi: unavailable (an old report may be stale)
+  await pi.sync({ storage: { totalBytes: total, usedBytes: used, freeBytes: 1 } });
+  await sql((t) => t`update nsignage.devices set last_seen_at = now() - interval '10 minutes' where id = ${pi.deviceId}`);
+  assert.equal((await listed(owner, pi)).storage, null);
+  assert.equal((await owner.call(device, { query: { deviceId: pi.deviceId, action: 'status' } })).body.data.storage, null);
+
+  // Another account sees nothing of it
+  const eve = new Client('storage1e', owner.ip);
+  await register(eve, 'storage1e');
+  assert.equal((await eve.call(devices)).body.devices.length, 0);
+  assert.equal((await eve.call(device, { query: { deviceId: pi2.deviceId, action: 'status' } })).status, 404);
 });
 
 export { ORIGIN };

@@ -7,6 +7,8 @@ import { useNavigate } from 'react-router-dom';
 import { Plus, Settings2, LogOut, Tv, Film, UploadCloud } from 'lucide-react';
 import StatusBadge from './StatusBadge';
 import { deviceState } from '../utils/deviceStatus';
+import { StorageMeter, OrientationBadge } from './DeviceDisplayInfo';
+import { deviceStorage } from '../utils/deviceDisplay';
 
 const VIA = {
   network: 'Added on the same Wi-Fi',
@@ -78,6 +80,8 @@ export default function CloudDashboardDevices({ devices, statusMap }) {
                 <th>Hostname</th>
                 <th>Registration</th>
                 <th>Status</th>
+                <th>Storage</th>
+                <th>Orientation</th>
                 <th>Last connection</th>
                 <th aria-label="Actions" />
               </tr>
@@ -99,6 +103,8 @@ export default function CloudDashboardDevices({ devices, statusMap }) {
                       {d.createdAt && <div className="muted-sm">{new Date(d.createdAt).toLocaleDateString('en-IN', { dateStyle: 'medium' })}</div>}
                     </td>
                     <td data-label="Status"><StatusBadge status={status} /></td>
+                    <td data-label="Storage"><StorageMeter compact online={status === 'online'} storage={deviceStorage(d, st)} /></td>
+                    <td data-label="Orientation"><OrientationBadge device={d} /></td>
                     <td data-label="Last connection">{saved ? 'No connection yet' : ago(lastSeen)}</td>
                     <td className="row-actions">
                       {saved ? (

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { Sha256, sha256File } from '../src/utils/sha256.js';
 import { checkMediaFile, safeMediaName, contentMatches, mediaTypeOf } from '../shared/mediaTypes.js';
+import { storageView, formatGB, deviceStorage, orientationOf, orientationStatus } from '../src/utils/deviceDisplay.js';
 
 const ref = (b) => crypto.createHash('sha256').update(b).digest('hex');
 
@@ -48,4 +49,39 @@ test('media checks: extensions, MIME, safe names, magic bytes', () => {
   assert.ok(contentMatches('mkv', pad([0x1a, 0x45, 0xdf, 0xa3])));
   assert.ok(!contentMatches('jpg', pad(Buffer.from('<html>'))));
   assert.ok(!contentMatches('mp4', pad([0xff, 0xd8, 0xff])));
+});
+
+test('storage view: "used / total", percent, rounding; unavailable instead of fake zeros', () => {
+  const GiB = 1024 ** 3;
+  const v = storageView({ totalBytes: Math.round(14.7 * GiB), usedBytes: Math.round(5.2 * GiB), freeBytes: 8 * GiB }, true);
+  assert.equal(v.available, true);
+  assert.equal(v.label, '5.2 GB / 14.7 GB');
+  assert.equal(v.percent, 35.4);
+  assert.equal(v.percentLabel, '35.4% used');
+  assert.equal(v.approximate, false);
+  assert.equal(formatGB(0), '0.0 GB');
+  assert.equal(storageView({ totalBytes: 10 * GiB, usedBytes: 10 * GiB, freeBytes: 0 }, true).percentLabel, '100.0% used');
+  // Older agent (no usedBytes): total - free, flagged approximate
+  const old = storageView({ totalBytes: 10 * GiB, freeBytes: 4 * GiB, usedBytes: null }, true);
+  assert.deepEqual([old.label, old.percent, old.approximate], ['6.0 GB / 10.0 GB', 60, true]);
+  // Unavailable: offline, missing, or invalid -- never 0 GB / 0 GB
+  for (const [s, online] of [[{ totalBytes: 10 * GiB, usedBytes: GiB }, false], [null, true], [undefined, true],
+    [{ totalBytes: 0, usedBytes: 0, freeBytes: 0 }, true], [{ totalBytes: 'x' }, true],
+    [{ totalBytes: GiB, usedBytes: 2 * GiB, freeBytes: 2 * GiB }, true], [{ totalBytes: GiB, freeBytes: -1 }, true]]) {
+    assert.equal(storageView(s, online).available, false, JSON.stringify(s));
+  }
+  // A live status check wins over the (older) device-list value
+  assert.equal(deviceStorage({ storage: { totalBytes: 1 } }, { data: { storage: { totalBytes: 2 } } }).totalBytes, 2);
+  assert.equal(deviceStorage({ storage: { totalBytes: 1 } }, undefined).totalBytes, 1);
+});
+
+test('orientation helpers', () => {
+  assert.equal(orientationOf({}), 'landscape');
+  assert.equal(orientationOf({ orientation: 'portrait' }), 'portrait');
+  assert.equal(orientationOf({ orientation: 'weird' }), 'landscape');
+  const caps = ['orientation'];
+  assert.equal(orientationStatus({ orientation: 'portrait', reportedOrientation: 'portrait', capabilities: caps }), 'applied');
+  assert.equal(orientationStatus({ orientation: 'portrait', reportedOrientation: 'landscape', capabilities: caps }), 'pending');
+  assert.equal(orientationStatus({ orientation: 'portrait', capabilities: [] }), 'unsupported');
+  assert.equal(orientationStatus({ registration: 'saved' }), 'saved');
 });

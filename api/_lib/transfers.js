@@ -336,6 +336,49 @@ export function ticketFor(tr, hash) {
   });
 }
 
+// ---- Read-only thumbnails (GET https://<receiver>/v1/thumb/<name>) ---------------------
+
+export const THUMB_TICKET_TTL_S = 120;
+export const MAX_THUMBS_PER_REQUEST = 60;
+const THUMB_RECEIVER_VERSION = [1, 2, 0];
+const THUMB_EXT_RX = /\.(jpg|jpeg|png|gif|webp|bmp)$/i;
+
+/** True when the receiver's reported version serves /v1/thumb (1.2.0 or later). */
+export function receiverHasThumbs(rc) {
+  const v = String(rc?.version || '').split('.').map((n) => Number.parseInt(n, 10));
+  for (let i = 0; i < 3; i += 1) {
+    const a = Number.isFinite(v[i]) ? v[i] : 0;
+    if (a !== THUMB_RECEIVER_VERSION[i]) return a > THUMB_RECEIVER_VERSION[i];
+  }
+  return true;
+}
+
+/**
+ * Thumbnail tickets for a Pi the caller already proved they own. Only image names the Pi
+ * itself reported (device.media) are signed, each ticket for exactly one name, this Pi and
+ * this browser key, valid 2 minutes. → { tickets: {name: ticket}, refused: [name], expiresAt }
+ */
+export function thumbTicketsFor(device, names, hash, { now = Date.now() } = {}) {
+  if (!Array.isArray(names) || names.length === 0 || names.length > MAX_THUMBS_PER_REQUEST) {
+    throw httpError(400, `Ask for 1 to ${MAX_THUMBS_PER_REQUEST} thumbnails at a time.`, 'bad-names');
+  }
+  const reported = new Set((device.media || []).map((m) => m?.name));
+  const tickets = {};
+  const refused = [];
+  let expiresAt = null;
+  for (const raw of new Set(names)) {
+    const name = typeof raw === 'string' ? raw : '';
+    if (!MEDIA_NAME_RX.test(name) || !THUMB_EXT_RX.test(name) || !reported.has(name)) {
+      refused.push(String(name).slice(0, 220));
+      continue;
+    }
+    const { ticket, claims } = signTicket({ typ: 'thumb', aud: device.deviceId, name, epk: hash }, { now, ttlS: THUMB_TICKET_TTL_S });
+    tickets[name] = ticket;
+    expiresAt = claims.exp * 1000;
+  }
+  return { tickets, refused, expiresAt };
+}
+
 /**
  * New ticket for an unfinished transfer (expired ticket, retry, or a resume
  * after a page reload with a NEW browser key). Ownership was checked by the caller.

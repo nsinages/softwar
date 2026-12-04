@@ -303,6 +303,41 @@ class FileChecksAndWebsite(Base):
         self.refused(403, 'not-allowed', lambda: self.put(n - 1))
         self.assertEqual(self.media(), [], 'cancelled transfer: nothing saved, part removed')
 
+    def _blip_at_finish(self):
+        """All chunks arrive, but the website is briefly unreachable for the 'finish' check."""
+        real = self.cloud.__call__
+        state = {'down': True}
+
+        def flaky(action, payload):
+            if action == 'check' and payload.get('phase') == 'finish' and state['down']:
+                state['down'] = False
+                raise R.ReceiverError(503, 'cloud-unreachable', 'website unreachable')
+            return real(action, payload)
+        self.rx.cloud = flaky
+        n = -(-len(self.data) // CHUNK)
+        for i in range(n - 1):
+            self.put(i)
+        self.refused(503, 'cloud-unreachable', lambda: self.put(n - 1))
+        self.assertNotIn('promo.mp4', self.media())
+        return n
+
+    def test_website_blip_at_finish_recovered_by_retrying_last_chunk(self):
+        n = self._blip_at_finish()
+        out = self.put(n - 1)[1]   # the browser retries the 503
+        self.assertTrue(out.get('done'), out)
+        self.assertEqual(hashlib.sha256((R.MEDIA / 'promo.mp4').read_bytes()).hexdigest(), self.sha)
+
+    def test_website_blip_at_finish_recovered_after_restart_and_page_reload(self):
+        n = self._blip_at_finish()
+        self.rx = R.Receiver(cloud=self.cloud)           # service restart: running hash gone
+        self.rx.heartbeat()
+        new_browser = Browser(self.rx.public_key_b64, self.tid)
+        st = self.rx.status(self.tid, make_ticket(self.claims(epk=new_browser.epk_hash)), new_browser.epk)[1]
+        self.assertEqual(st['nextIndex'], n - 1, 'a complete but unsaved transfer asks for the last chunk again')
+        out = self.send_all(browser=new_browser, start=st['nextIndex'])
+        self.assertTrue(out.get('done'), out)
+        self.assertEqual(hashlib.sha256((R.MEDIA / 'promo.mp4').read_bytes()).hexdigest(), self.sha)
+
     def test_website_unreachable_writes_nothing(self):
         self.cloud.down = True
         self.refused(503, 'cloud-unreachable', lambda: self.put(0))
@@ -434,6 +469,217 @@ class HttpLayer(Base):
         self.assertEqual(st, 200)
         self.assertFalse(j['originAllowed'])
         self.assertEqual(h.get('Access-Control-Allow-Origin'), '*')
+
+
+# ---------------------------------------------------------------------------
+# Read-only thumbnails (GET /v1/thumb/<name>)
+# ---------------------------------------------------------------------------
+try:
+    from PIL import Image as PILImage
+except ImportError:  # the Pi may not have Pillow; those tests are skipped
+    PILImage = None
+import io as _io
+import urllib.parse as _up
+
+
+def image_bytes(fmt, size=(64, 48), color=(200, 30, 30)):
+    buf = _io.BytesIO()
+    mode = 'RGBA' if fmt == 'PNG' else 'RGB'
+    PILImage.new(mode, size, color + ((255,) if mode == 'RGBA' else ())).save(buf, fmt)
+    return buf.getvalue()
+
+
+TINY_JPEG = bytes.fromhex('ffd8ffe000104a46494600010100000100010000') + b'\x00' * 64 + b'\xff\xd9'
+TINY_PNG = b'\x89PNG\r\n\x1a\n' + b'\x00' * 64
+
+
+class ThumbBrowser:
+    """What src/api/thumbApi.js + shared/thumbCrypto.js do, in Python."""
+
+    def __init__(self, receiver_pub_b64, device=DEVICE):
+        self.key = ec.generate_private_key(ec.SECP256R1())
+        raw = self.key.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+        self.epk, self.epk_hash = b64u(raw), hashlib.sha256(raw).hexdigest()
+        peer = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), R.b64u_decode(receiver_pub_b64))
+        self.aes = AESGCM(HKDF(algorithm=hashes.SHA256(), length=32, salt=b'nsignage-thumb-v1',
+                               info=f'nsignage-thumb-v1|{device}'.encode()).derive(self.key.exchange(ec.ECDH(), peer)))
+        self.device = device
+
+    def open(self, name, mime, body, device=None):
+        aad = f'nsignage-thumb-v1|{device or self.device}|{name}|{mime}'.encode()
+        return self.aes.decrypt(body[:12], body[12:], aad)
+
+
+class Thumbnails(Base):
+    def setUp(self):
+        super().setUp()
+        self.tb = ThumbBrowser(self.rx.public_key_b64)
+        self._image = R.Image
+
+    def tearDown(self):
+        R.Image = self._image
+        super().tearDown()
+
+    def tclaims(self, fname, **over):
+        now = int(time.time())
+        c = {'v': 1, 'kid': KID, 'iss': 'nsignage', 'typ': 'thumb', 'aud': DEVICE, 'name': fname,
+             'epk': self.tb.epk_hash, 'iat': now, 'nbf': now - 30, 'exp': now + 120}
+        c.update(over)
+        return c
+
+    def thumb(self, fname, raw=None, ticket=None, epk=None, **over):
+        t = ticket or make_ticket(self.tclaims(fname, **over))
+        return self.rx.thumbnail(raw if raw is not None else _up.quote(fname), t, epk or self.tb.epk)
+
+    def decrypted(self, name, **kw):
+        r = self.thumb(name, **kw)
+        return r.mime, self.tb.open(name, r.mime, r.body)
+
+    def test_jpg_jpeg_png_and_names_with_spaces(self):
+        if PILImage is None:
+            self.skipTest('Pillow not installed')
+        files = {'promo.jpg': image_bytes('JPEG'), 'Shop Front (1).JPEG': image_bytes('JPEG'), 'logo.png': image_bytes('PNG'),
+                 'menu board-2024_v1.jpg': image_bytes('JPEG')}
+        for name, data in files.items():
+            (R.MEDIA / name).write_bytes(data)
+        for name in files:
+            mime, plain = self.decrypted(name)
+            img = PILImage.open(_io.BytesIO(plain))
+            self.assertEqual(img.size, (64, 48), name)
+            self.assertEqual(mime, 'image/png' if name.endswith('.png') else 'image/jpeg', name)
+
+    def test_large_image_is_downscaled(self):
+        if PILImage is None:
+            self.skipTest('Pillow not installed')
+        (R.MEDIA / 'poster.jpg').write_bytes(image_bytes('JPEG', size=(6000, 4000)))
+        mime, plain = self.decrypted('poster.jpg')
+        img = PILImage.open(_io.BytesIO(plain))
+        self.assertLessEqual(max(img.size), R.THUMB_PX)
+        self.assertEqual(mime, 'image/jpeg')
+        self.assertLess(len(plain), 200_000)
+
+    def test_without_pillow_original_is_sent_up_to_the_limit(self):
+        R.Image = None
+        (R.MEDIA / 'a.jpg').write_bytes(TINY_JPEG)
+        self.assertEqual(self.decrypted('a.jpg'), ('image/jpeg', TINY_JPEG))
+        (R.MEDIA / 'big.png').write_bytes(TINY_PNG + b'\x00' * (R.MAX_THUMB_PASSTHROUGH + 1))
+        self.refused(422, 'thumb-unavailable', lambda: self.thumb('big.png'))
+
+    def test_reply_is_encrypted_and_bound_to_file_and_display(self):
+        R.Image = None
+        (R.MEDIA / 'a.jpg').write_bytes(TINY_JPEG)
+        r = self.thumb('a.jpg')
+        self.assertNotIn(TINY_JPEG[:16], r.body, 'no plaintext on the wire')
+        r2 = self.thumb('a.jpg')
+        self.assertNotEqual(r.body[:12], r2.body[:12], 'fresh IV per reply')
+        from cryptography.exceptions import InvalidTag
+        with self.assertRaises(InvalidTag):
+            self.tb.open('b.jpg', r.mime, r.body)          # moved to another file name
+        with self.assertRaises(InvalidTag):
+            self.tb.open('a.jpg', r.mime, r.body, device=OTHER_DEVICE)
+        with self.assertRaises(InvalidTag):
+            self.tb.open('a.jpg', 'image/png', r.body)      # type swapped
+        other = ThumbBrowser(self.rx.public_key_b64)
+        with self.assertRaises(InvalidTag):
+            other.open('a.jpg', r.mime, r.body)              # someone else's key
+
+    def test_expired_invalid_and_foreign_tickets(self):
+        (R.MEDIA / 'a.jpg').write_bytes(TINY_JPEG)
+        now = int(time.time())
+        self.refused(401, 'ticket-expired', lambda: self.thumb('a.jpg', iat=now - 600, nbf=now - 600, exp=now - 500))
+        self.refused(401, 'ticket-not-yet-valid', lambda: self.thumb('a.jpg', iat=now + 600, nbf=now + 600, exp=now + 700))
+        self.refused(401, 'bad-ticket', lambda: self.thumb('a.jpg', exp=now + 3600))          # longer than 5 min
+        self.refused(401, 'bad-ticket', lambda: self.thumb('a.jpg', ticket=make_ticket(self.tclaims('a.jpg'), key=OTHER_KEY)))
+        self.refused(401, 'bad-ticket', lambda: self.thumb('a.jpg', ticket='garbage'))
+        self.refused(401, 'bad-ticket', lambda: self.thumb('a.jpg', ticket=' '))
+        self.refused(401, 'bad-ticket', lambda: self.thumb('a.jpg', typ=None))
+        self.refused(401, 'bad-ticket', lambda: self.thumb('a.jpg', typ='upload'))
+        self.refused(403, 'wrong-device', lambda: self.thumb('a.jpg', aud=OTHER_DEVICE))
+        self.refused(403, 'wrong-file', lambda: self.thumb('a.jpg', name='b.jpg'))
+        self.refused(403, 'wrong-key', lambda: self.thumb('a.jpg', epk=ThumbBrowser(self.rx.public_key_b64).epk))
+        self.refused(403, 'wrong-key', lambda: self.thumb('a.jpg', epk='x'))
+
+    def test_upload_and_thumbnail_tickets_are_not_interchangeable(self):
+        (R.MEDIA / 'a.jpg').write_bytes(TINY_JPEG)
+        upload_ticket = make_ticket(self.claims(name='a.jpg', epk=self.tb.epk_hash))
+        self.refused(401, 'bad-ticket', lambda: self.thumb('a.jpg', ticket=upload_ticket))
+        thumb_ticket = make_ticket(self.tclaims('a.jpg', epk=self.browser.epk_hash))
+        with self.assertRaises(R.ReceiverError):
+            self.put(0, ticket=thumb_ticket)
+        self.assertFalse(R.Receiver.state_path(self.tid).exists(), 'no upload started')
+
+    def test_path_traversal_and_non_images_refused(self):
+        R.Image = None
+        (R.MEDIA / 'a.jpg').write_bytes(TINY_JPEG)
+        (R.MEDIA / 'clip.mp4').write_bytes(b'\x00' * 64)
+        (R.MEDIA / '.upload-x.jpg').write_bytes(TINY_JPEG)
+        (R.MEDIA / 'fake.jpg').write_bytes(b'#!/bin/sh\necho not an image\n')
+        sub = R.MEDIA / 'sub'
+        sub.mkdir()
+        (sub / 'x.jpg').write_bytes(TINY_JPEG)
+        (R.MEDIA / 'dir.jpg').mkdir()
+        for raw in ['..%2Fdata%2Fcloud_secret', '..%2F..%2Fetc%2Fpasswd', '%2e%2e%2fa.jpg', 'sub%2Fx.jpg', '..%5Ca.jpg',
+                    '.upload-x.jpg', 'clip.mp4', 'cloud_secret', 'a.jpg%00.png', 'a.jpg%2F', '%ff%fe.jpg', '', 'a.JPG.exe']:
+            name = _up.unquote(raw, errors='replace')
+            t = make_ticket(self.tclaims(name))
+            self.refused(400, 'bad-name', lambda raw=raw, t=t: self.rx.thumbnail(raw, t, self.tb.epk))
+        self.refused(404, 'not-found', lambda: self.thumb('missing.jpg'))
+        self.refused(404, 'not-found', lambda: self.thumb('dir.jpg'))
+        self.refused(415, 'not-an-image', lambda: self.thumb('fake.jpg'))
+        outside = self.tmp / 'secret.jpg'
+        outside.write_bytes(TINY_JPEG)
+        try:
+            os.symlink(outside, R.MEDIA / 'link.jpg')
+        except (OSError, NotImplementedError):
+            return  # no symlink permission (Windows without developer mode)
+        self.refused(404, 'not-found', lambda: self.thumb('link.jpg'))
+
+
+class ThumbHttp(Thumbnails):
+    def setUp(self):
+        super().setUp()
+        R.Handler.receiver = self.rx
+        self.httpd = R.ThreadingHTTPServer(('127.0.0.1', 0), R.Handler)
+        self.httpd.daemon_threads = True
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        self.port = self.httpd.server_address[1]
+
+    def tearDown(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+        super().tearDown()
+
+    def get(self, path, headers):
+        c = http.client.HTTPConnection('127.0.0.1', self.port, timeout=10)
+        c.request('GET', path, headers=headers)
+        r = c.getresponse()
+        data, hdrs = r.read(), dict(r.getheaders())
+        c.close()
+        return r.status, data, hdrs
+
+    def test_http_reply_headers_cors_and_errors(self):
+        R.Image = None
+        name = 'Summer Sale (2).jpg'
+        (R.MEDIA / name).write_bytes(TINY_JPEG)
+        auth = {'Authorization': 'Bearer ' + make_ticket(self.tclaims(name)), 'X-NS-EPK': self.tb.epk, 'Origin': R.ALLOWED_ORIGIN}
+        st, body, h = self.get('/v1/thumb/' + _up.quote(name), auth)
+        self.assertEqual(st, 200)
+        self.assertEqual(h['Content-Type'], 'application/octet-stream')
+        self.assertEqual(h['Cache-Control'], 'no-store')
+        self.assertEqual(h['X-NS-Type'], 'image/jpeg')
+        self.assertEqual(h['Access-Control-Allow-Origin'], R.ALLOWED_ORIGIN)
+        self.assertIn('X-NS-Type', h['Access-Control-Expose-Headers'])
+        self.assertEqual(self.tb.open(name, h['X-NS-Type'], body), TINY_JPEG)
+        st, body, _ = self.get('/v1/thumb/' + _up.quote(name), {**auth, 'Origin': 'https://evil.example'})
+        self.assertEqual((st, json.loads(body)['reason']), (403, 'origin'))
+        st, body, _ = self.get('/v1/thumb/' + _up.quote(name), {'Origin': R.ALLOWED_ORIGIN})
+        self.assertEqual((st, json.loads(body)['reason']), (401, 'bad-ticket'), 'no ticket, no image (CORS is not the protection)')
+        self.assertEqual(self.get('/v1/thumb/../../data/cloud_secret', auth)[0], 404)
+        self.assertEqual(self.get('/v1/thumb/a/b.jpg', auth)[0], 404)
+        st, body, _ = self.get('/v1/thumb/..%2Fdata%2Fcloud_secret', auth)
+        self.assertEqual(st, 400)
+        self.assertNotIn(SECRET_VALUE.encode(), body)
+        self.assertNotIn(b'nst1.', body, 'tickets never echoed')
 
 
 if __name__ == '__main__':

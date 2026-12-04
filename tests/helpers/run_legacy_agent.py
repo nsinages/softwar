@@ -40,6 +40,7 @@ if 'pwd' not in sys.modules:
         os.geteuid = getattr(os, 'geteuid', lambda: 1000)
 
 os.environ['NSIGNAGE_CLOUD_URL'] = os.environ['CLOUD_URL']
+os.environ['NSIGNAGE_ALLOW_HTTP_CLOUD'] = '1'   # the test cloud is a local http server
 import config  # noqa: E402
 
 work = os.environ['WORKDIR']

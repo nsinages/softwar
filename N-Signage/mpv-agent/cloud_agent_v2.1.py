@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""N-Signage cloud agent v2, adapted for the existing MPV-based Pi installation."""
+"""N-Signage cloud agent v2.1 (2.1-ns2), adapted for the existing MPV-based Pi installation.
+
+2.1-ns2 adds (additive only): the per-display orientation chosen on the website is saved to
+data/display.json for the player, and storage reports include the filesystem's own usedBytes.
+"""
 import hashlib, http.client, json, logging, os, pwd, re, secrets, shutil, socket, ssl, threading, time, urllib.parse, urllib.request
 from pathlib import Path
 
@@ -8,9 +12,13 @@ DATA = BASE / 'data'
 MEDIA = BASE / 'media'
 IDENTITY = DATA / 'device_identity.json'
 SECRET = DATA / 'cloud_secret'
+# Display layout chosen on the website ('landscape' | 'portrait'). Read by the player at playback
+# time; kept on the SD card so it survives reboots and offline periods.
+DISPLAY = DATA / 'display.json'
+ORIENTATIONS = ('landscape', 'portrait')
 CLOUD_URL = os.environ.get('NSIGNAGE_CLOUD_URL', 'https://software.nsinages.in').rstrip('/')
-AGENT_VERSION = '2.0-ns1'
-CAPABILITIES = ['sha256', 'range-resume', 'progress', 'storage']
+AGENT_VERSION = '2.1-ns2'
+CAPABILITIES = ['sha256', 'range-resume', 'progress', 'storage', 'orientation']
 MAX_BYTES = 500 * 1024 * 1024
 STORAGE_MARGIN = 200 * 1024 * 1024
 POLL = 5
@@ -64,6 +72,35 @@ def media_list():
         if p.is_file() and not p.name.startswith('.') and allowed(p.name):
             ext=p.suffix[1:].lower(); out.append({'name':p.name,'size':p.stat().st_size,'type':'video' if ext in VIDEO else 'image'})
     return out
+
+
+def read_orientation():
+    """Orientation saved on this Pi; 'landscape' when nothing (valid) was saved yet."""
+    try:
+        with DISPLAY.open() as f: value = json.load(f).get('orientation')
+        return value if value in ORIENTATIONS else 'landscape'
+    except (OSError, ValueError, AttributeError):
+        return 'landscape'
+
+
+def save_orientation(value):
+    """Atomically replace display.json (the player never sees a half-written file)."""
+    if value not in ORIENTATIONS: return False
+    if DISPLAY.exists() and read_orientation() == value: return False
+    DATA.mkdir(parents=True, exist_ok=True)
+    tmp = DATA / '.display.json.tmp'
+    with tmp.open('w') as f:
+        json.dump({'orientation': value, 'updatedAt': int(time.time())}, f)
+        f.flush(); os.fsync(f.fileno())
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, DISPLAY)
+    return True
+
+
+def storage_report():
+    """Filesystem holding the media folder (statvfs, like df): used, free for this user, total."""
+    usage = shutil.disk_usage(MEDIA)
+    return {'freeBytes': usage.free, 'totalBytes': usage.total, 'usedBytes': usage.used}
 
 
 def post_json(url, payload, bearer):
@@ -238,12 +275,15 @@ class Agent:
 
     def sync(self):
         with self.lock: results=list(self.results); progress=[{'transferId':k,'receivedBytes':v} for k,v in self.progress.items()]
-        usage=shutil.disk_usage(MEDIA)
-        payload={'deviceId':self.id,'username':linux_username(),'hostname':socket.gethostname(),'localIp':local_ip(),'port':5000,'media':media_list(),'agentVersion':AGENT_VERSION,'results':results,'protocol':2,'capabilities':CAPABILITIES,'storage':{'freeBytes':usage.free,'totalBytes':usage.total},'progress':progress}
+        payload={'deviceId':self.id,'username':linux_username(),'hostname':socket.gethostname(),'localIp':local_ip(),'port':5000,'media':media_list(),'agentVersion':AGENT_VERSION,'results':results,'protocol':2,'capabilities':CAPABILITIES,'storage':storage_report(),'display':{'orientation':read_orientation()},'progress':progress}
         status,data=post_json(CLOUD_URL+'/api/pi/sync',payload,self.secret)
         if status!=200: raise RuntimeError(f'Cloud sync failed (HTTP {status}): {data.get("error","unknown error")}')
         with self.lock:
             sent={r['id'] for r in results}; self.results=[r for r in self.results if r['id'] not in sent]
+        wanted=(data.get('display') or {}).get('orientation') if isinstance(data.get('display'),dict) else None
+        try:
+            if save_orientation(wanted): log.info('Display orientation set to %s',wanted)
+        except OSError as e: log.warning('Could not save display orientation: %s',e)
         commands=data.get('commands') or []; live={c.get('id') for c in commands}
         with self.lock: self.finished &= live
         for cmd in commands:

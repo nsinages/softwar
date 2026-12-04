@@ -8,7 +8,11 @@
 // Optional (agent protocol 2, see docs/PI-AGENT-V2-CONTRACT.md):
 //                   { protocol: 2, capabilities: [...], storage: { freeBytes, totalBytes },
 //                     progress: [{ transferId, receivedBytes }] }
-// Response: { ok, serverTime, commands, pollSeconds, registered }
+//                   display: { orientation }        (agents with the 'orientation' capability: what they saved)
+//                   storage.usedBytes               (agent 2.1-ns2+: filesystem "used", like df)
+// Response: { ok, serverTime, commands, pollSeconds, registered, display: { orientation } }
+//   display.orientation: 'landscape' | 'portrait', chosen by the owner per Pi. The Pi's player fits
+//   every image/video into a 16:9 or 9:16 area at playback time. Older agents ignore it.
 //   registered: true when this Pi belongs to a customer account. Agents with the
 //   'pairing' capability use it to stop/start showing a pairing code; older
 //   agents ignore it.
@@ -16,10 +20,13 @@
 // One database transaction per sync: authenticate/register (system context),
 // then everything else in the Pi's own 'device' RLS context.
 import {
-  sha256, safeEqual, clientIp, networkKey, send, handleError, httpError, readJsonBody, bearerSecret,
+  sha256, safeEqual, clientIp, networkKey, send, handleError, httpError, readJsonBody, bearerSecret, keyHash,
   DEVICE_ID_RX, cleanReport, cleanResults, canReplaceSecret, IDLE_POLL_SECONDS, BUSY_POLL_SECONDS,
 } from '../_lib/cloud.js';
-import { withContext, setContext, ms } from '../_lib/db.js';
+import { withContext, setContext, ms, rateLimit } from '../_lib/db.js';
+
+// New Pis one public network may register per hour (an installer setting up a whole site stays well below)
+const NEW_DEVICES_PER_NETWORK = Math.max(1, Number(process.env.NSIGNAGE_NEW_DEVICES_PER_HOUR) || 30);
 import {
   applyCommandResults, pendingCommandsForPi,
 } from '../_lib/transfers.js';
@@ -38,14 +45,19 @@ export default async function handler(req, res) {
     const mediaHash = sha256(mediaJson);
 
     let registered = false;
+    let orientation = 'landscape';
     const commands = await withContext('none', {}, async (t) => {
       // ---- authenticate or register (system context) ----
       await setContext(t, 'system');
       const [existing] = await t`
-        select d.id, d.secret_hash, d.owner_id, d.last_seen_at, host(d.local_ip) as local_ip,
+        select d.id, d.secret_hash, d.owner_id, d.last_seen_at, host(d.local_ip) as local_ip, d.display_orientation,
                exists (select 1 from nsignage.legacy_browser_devices l where l.device_id = d.id) as legacy_claimed
         from nsignage.devices d where d.id = ${deviceId} for update`;
       if (!existing) {
+        // Registration needs no prior credential, so cap how many NEW device ids one public network
+        // can create (stops anyone filling the devices table). Counted inside this transaction:
+        // only registrations that succeed use up the allowance. Known Pis are never limited here.
+        await rateLimit('pi-register', keyHash(net || clientIp(req)), NEW_DEVICES_PER_NETWORK, 3600, t);
         await t`insert into nsignage.devices (id, secret_hash, pi_username) values (${deviceId}, ${secretHash}, ${report.username})`;
         console.log('[N-SIGNAGE CLOUD] new device registered', deviceId);
       } else if (!existing.secret_hash) {
@@ -65,6 +77,7 @@ export default async function handler(req, res) {
       }
 
       registered = Boolean(existing?.owner_id);
+      if (existing?.display_orientation === 'portrait') orientation = 'portrait';
       // ---- everything else as this Pi only ----
       await setContext(t, 'device', { device: deviceId });
       await t`
@@ -73,6 +86,7 @@ export default async function handler(req, res) {
           api_port = ${report.port}, agent_version = ${report.agentVersion}, agent_protocol = ${report.protocol},
           capabilities = ${report.capabilities}::text[], current_media = ${report.currentMedia},
           storage_free_bytes = ${report.storage?.freeBytes ?? null}, storage_total_bytes = ${report.storage?.totalBytes ?? null},
+          storage_used_bytes = ${report.storage?.usedBytes ?? null}, reported_orientation = ${report.reportedOrientation},
           media = case when media_hash is distinct from ${mediaHash} then ${t.json(report.media)} else media end,
           media_hash = ${mediaHash},
           last_seen_at = now()
@@ -104,6 +118,7 @@ export default async function handler(req, res) {
       commands,
       pollSeconds: commands.length ? BUSY_POLL_SECONDS : IDLE_POLL_SECONDS,
       registered,
+      display: { orientation },
     });
   } catch (err) {
     handleError(res, err);

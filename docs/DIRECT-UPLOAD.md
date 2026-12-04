@@ -18,11 +18,12 @@ LAN dashboard ──multipart /api/upload──► Pi :5000                     
 |---|---|---|
 | Website | Upload tickets (Ed25519, 15 min) | `api/_lib/tickets.js` |
 | Website | Transfers, receiver records, checks | `api/_lib/transfers.js` |
-| Website | Browser API: `target`, `create`, `ticket`, `status`, `list`, `cancel`, `confirm-key` | `api/transfer.js` |
+| Website | Browser API: `target`, `create`, `ticket`, `status`, `list`, `cancel`, `confirm-key`, `thumbs` (read-only thumbnail tickets, 2 min) | `api/transfer.js` |
 | Website | Pi receiver API: `heartbeat`, `check`, `result` | `api/pi/receiver.js` |
 | Website | Schema: `transfers.relay_access += 'direct'`, `epk_hash`, table `device_receivers` | `supabase/migrations/20261108000000_direct_upload.sql` |
 | Browser | Encryption (WebCrypto only) | `shared/e2eCrypto.js` |
 | Browser | Chunked, resumable upload | `shared/directUpload.js`, `src/api/transferApi.js` |
+| Browser | Encrypted image thumbnails from the Pi (see ACCOUNTS-AND-TRANSFERS.md §4a) | `shared/thumbCrypto.js`, `src/api/thumbApi.js` |
 | Pi | Receiver (stdlib + `cryptography`), 127.0.0.1 only | `N-Signage/upload-receiver/receiver.py` |
 | Pi | Services | `n-signage-upload.service` (user `ns`), `n-signage-tunnel.service` (DynamicUser) |
 | Pi | Installer / rollback | `N-Signage/upload-receiver/install-upload-receiver.sh` |

@@ -74,7 +74,11 @@ if [ "$MODE" = uninstall ]; then
   run systemctl daemon-reload
   run rm -f "$UPLOAD_ENV" "$TUNNEL_ENV"
   run rm -rf "$APP_DIR"
-  find "$BASE/media" -maxdepth 1 -name '.upload-*.part' -print -exec rm -f {} + 2>/dev/null || true
+  if [ "$DRY" = 1 ]; then
+    find "$BASE/media" -maxdepth 1 -name '.upload-*.part' -print 2>/dev/null | sed 's/^/[dry-run] would delete /' || true
+  else
+    find "$BASE/media" -maxdepth 1 -name '.upload-*.part' -print -exec rm -f {} + 2>/dev/null || true
+  fi
   if [ "$PURGE" = 1 ]; then run rm -rf "$STATE_DIR"; else echo "Kept $STATE_DIR (receiver key); use --purge to delete it."; fi
   echo "Removed. Existing services (unchanged):"; existing_states
   exit 0
