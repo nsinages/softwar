@@ -39,7 +39,7 @@ Read-only image thumbnails (GET /v1/thumb/<file name>, receiver 1.2.0):
 Env (/etc/n-signage-upload.env):
   NSIGNAGE_UPLOAD_HOSTNAME   p-<16 hex>.nsinages.in  (this Pi's tunnel hostname)
   NSIGNAGE_CLOUD_URL         default https://software.nsinages.in
-  NSIGNAGE_UPLOAD_ORIGIN     default https://software.nsinages.in (CORS, defence in depth)
+  NSIGNAGE_UPLOAD_ORIGIN     default https://software.nsinages.in (CORS, defence in depth; comma-separated list)
   NSIGNAGE_UPLOAD_PORT       default 8090 (127.0.0.1 only)
   NSIGNAGE_HOME              default /home/ns/n-signage
 """
@@ -83,7 +83,10 @@ IDENTITY = DATA / 'device_identity.json'
 SECRET = DATA / 'cloud_secret'
 CLOUD_URL = os.environ.get('NSIGNAGE_CLOUD_URL', 'https://software.nsinages.in').rstrip('/')
 HOSTNAME = os.environ.get('NSIGNAGE_UPLOAD_HOSTNAME', '').strip().lower()
-ALLOWED_ORIGIN = os.environ.get('NSIGNAGE_UPLOAD_ORIGIN', 'https://software.nsinages.in').rstrip('/')
+# comma-separated; e.g. "https://software.nsinages.in,http://localhost:5173" to also allow a local dev site
+ALLOWED_ORIGINS = tuple(o.strip().rstrip('/') for o in
+                        os.environ.get('NSIGNAGE_UPLOAD_ORIGIN', 'https://software.nsinages.in').split(',') if o.strip())
+ALLOWED_ORIGIN = ALLOWED_ORIGINS[0] if ALLOWED_ORIGINS else ''   # the primary (production) origin
 PORT = int(os.environ.get('NSIGNAGE_UPLOAD_PORT', '8090'))
 ALLOW_HTTP_CLOUD = os.environ.get('NSIGNAGE_UPLOAD_ALLOW_HTTP_CLOUD') == '1'   # tests only
 
@@ -749,7 +752,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _cors(self):
         origin = self.headers.get('Origin')
-        if origin == ALLOWED_ORIGIN:
+        if origin in ALLOWED_ORIGINS:
             self.send_header('Access-Control-Allow-Origin', origin)
             self.send_header('Vary', 'Origin')
 
@@ -783,7 +786,7 @@ class Handler(BaseHTTPRequestHandler):
         origin = self.headers.get('Origin')
         data = json.dumps({'ok': True, 'service': 'n-signage-upload', 'version': VERSION,
                            'fingerprint': self.receiver.fingerprint,
-                           'originAllowed': origin is None or origin == ALLOWED_ORIGIN}).encode()
+                           'originAllowed': origin is None or origin in ALLOWED_ORIGINS}).encode()
         self.send_response(200)
         self.send_header('Content-Type', 'application/json')
         self.send_header('Content-Length', str(len(data)))
@@ -795,14 +798,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def _origin_ok(self):
         origin = self.headers.get('Origin')
-        return origin is None or origin == ALLOWED_ORIGIN
+        return origin is None or origin in ALLOWED_ORIGINS
 
     def _auth(self):
         a = self.headers.get('Authorization', '')
         return a[7:] if a.startswith('Bearer ') else ''
 
     def do_OPTIONS(self):
-        if self.headers.get('Origin') != ALLOWED_ORIGIN:
+        if self.headers.get('Origin') not in ALLOWED_ORIGINS:
             return self._send(403, {'ok': False, 'reason': 'origin'})
         self.send_response(204)
         self._cors()
