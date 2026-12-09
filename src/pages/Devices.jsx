@@ -25,6 +25,8 @@ import LegacyDevicesPanel from '../components/LegacyDevicesPanel';
 import StatusBadge from '../components/StatusBadge';
 import ConfirmModal from '../components/ConfirmModal';
 import PiDiscoveryPanel from '../components/PiDiscoveryPanel';
+import { OrientationBadge, OrientationPicker, StorageMeter } from '../components/DeviceDisplayInfo';
+import { orientationOf } from '../utils/deviceDisplay';
 import { isValidPiName, piNameMatch, PI_NAME_HINT } from '../../shared/piName';
 
 const EMPTY_FORM = {
@@ -32,6 +34,7 @@ const EMPTY_FORM = {
   nickName: '',
   location: '',
   ip: '',
+  orientation: 'landscape',
 };
 
 // Strict IPv4 check (the Pi Name rule is shared/piName.js, same as the discovery helper)
@@ -103,6 +106,7 @@ export default function Devices() {
       nickName: device.nickName || '',
       location: device.location || '',
       ip: device.ip || '',
+      orientation: orientationOf(device),
     });
     setErrors({});
     setShowForm(true);
@@ -245,7 +249,7 @@ export default function Devices() {
       const device = getDevices().find(d => d.id === editId);
       setSubmitting(true);
       setFormError('');
-      cloudRename(device, { name: form.nickName.trim(), location: form.location.trim(), ip: form.ip.trim() }).then(res => {
+      cloudRename(device, { name: form.nickName.trim(), location: form.location.trim(), ip: form.ip.trim(), orientation: form.orientation }).then(res => {
         setSubmitting(false);
         if (!res.ok) { setFormError(res.error); return; }
         reload();
@@ -482,11 +486,12 @@ export default function Devices() {
           <table>
             <thead>
               <tr>
-                <th style={{ width: '25%' }}>Device</th>
-                <th style={{ width: '20%' }}>Nickname</th>
-                <th style={{ width: '22%' }}>IP Address</th>
-                <th style={{ width: '18%' }}>Status</th>
-                <th style={{ width: '15%', textAlign: 'right' }}>Actions</th>
+                <th style={{ width: '20%' }}>Device</th>
+                <th style={{ width: '14%' }}>Nickname</th>
+                <th style={{ width: '15%' }}>IP Address</th>
+                <th style={{ width: '15%' }}>Status</th>
+                <th style={{ width: '18%' }}>Storage</th>
+                <th style={{ width: '18%', textAlign: 'right' }}>Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -588,6 +593,17 @@ export default function Devices() {
                       )}
                     </td>
 
+                    <td>
+                      <StorageMeter
+                        compact
+                        online={status === 'online'}
+                        storage={testResult?.data?.storage || device.storage}
+                      />
+                      {cloud && (
+                        <div style={{ marginTop: 4 }}><OrientationBadge device={device} /></div>
+                      )}
+                    </td>
+
                     <td style={{ textAlign: 'right' }}>
                       <div style={{ display: 'inline-flex', gap: '4px', alignItems: 'center' }}>
                         <button
@@ -684,6 +700,18 @@ export default function Devices() {
                   {getDevices().find(d => d.id === editId)?.registration !== 'saved' && (
                     <span className="form-hint">Username, hostname and IP address are reported by the Raspberry Pi itself.</span>
                   )}
+                </div>
+                <div className="form-group">
+                  <label className="form-label">Screen orientation</label>
+                  <OrientationPicker
+                    value={form.orientation}
+                    disabled={submitting}
+                    onChange={o => setForm(f => ({ ...f, orientation: o }))}
+                  />
+                  <span className="form-hint">
+                    Every image and video on this display, old and new, is fitted into a {form.orientation === 'portrait' ? 'vertical 9:16' : 'horizontal 16:9'} area
+                    with black bars where needed. The screen itself is not rotated and the media files are not changed.
+                  </span>
                 </div>
                 {getDevices().find(d => d.id === editId)?.registration === 'saved' && (
                   <div className="form-group">

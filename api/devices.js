@@ -8,7 +8,9 @@
 //                                                record is SAVED (status unknown) until the Pi itself is verified.
 //   GET    ?action=legacy                        Pis added in this browser before accounts existed
 //   POST   ?action=link-legacy { deviceId, code? }   link one of those to this account
-//   PATCH  ?deviceId=<id> { name?, location?, ip?, hostname? }   rename (IP/hostname only for saved records)
+//   PATCH  ?deviceId=<id> { name?, location?, ip?, hostname?, orientation? }
+//                                                rename (IP/hostname only for saved records); orientation is
+//                                                'landscape' | 'portrait', sent to the Pi on its next sync
 //   DELETE ?deviceId=<id>                        unregister (media on the Pi is not touched)
 //
 // Ownership is always proven, never assumed:
@@ -19,7 +21,7 @@
 // UPDATE … WHERE owner_id IS NULL statements, so a Pi can never get two owners.
 import {
   send, handleError, httpError, readJsonBody, requireSameOrigin, clientIp, networkKey, publicView, sha256, keyHash,
-  NEARBY_WINDOW_MS, DEVICE_ID_RX, networkClaimEnabled, deviceFromRow,
+  NEARBY_WINDOW_MS, DEVICE_ID_RX, networkClaimEnabled, deviceFromRow, ORIENTATIONS,
 } from './_lib/cloud.js';
 import crypto from 'node:crypto';
 import net from 'node:net';
@@ -38,6 +40,12 @@ function cleanIp(raw) {
   if (!ip) throw httpError(400, 'Enter the Raspberry Pi IP address, for example 192.168.1.120.', 'bad-ip');
   if (ip.length > 45 || !net.isIP(ip)) throw httpError(400, `"${ip.slice(0, 45)}" is not a valid IP address. Example: 192.168.1.120`, 'bad-ip');
   return ip;
+}
+
+/** Customer's orientation choice: exactly 'landscape' or 'portrait' (anything else is rejected, not guessed). */
+function cleanOrientation(raw) {
+  if (!ORIENTATIONS.includes(raw)) throw httpError(400, 'Choose Portrait or Landscape.', 'bad-orientation');
+  return raw;
 }
 
 function cleanText(v, max) {
@@ -213,18 +221,21 @@ async function rename(t, req, user, deviceId) {
   const body = readJsonBody(req);
   const name = body.name !== undefined ? cleanText(body.name, 64) || current.nickname : current.nickname;
   const location = body.location !== undefined ? cleanText(body.location, 80) : current.location;
+  const orientation = body.orientation !== undefined ? cleanOrientation(body.orientation) : current.orientation;
   if (current.registration === 'saved') {
     // A saved record's IP/hostname are the customer's own data
     const ip = body.ip !== undefined ? cleanIp(body.ip) : current.localIp;
     const hostname = body.hostname !== undefined ? cleanText(body.hostname, 253) : current.hostname;
     if (hostname && !HOSTNAME_RX.test(hostname)) throw httpError(400, 'The hostname may only contain letters, numbers, "-" and ".".', 'bad-hostname');
     const [r] = await t`update nsignage.devices
-                        set nickname = ${name || null}, location = ${location || null}, local_ip = ${ip}::inet, hostname = ${hostname || null}
+                        set nickname = ${name || null}, location = ${location || null}, local_ip = ${ip}::inet, hostname = ${hostname || null},
+                            display_orientation = ${orientation}
                         where id = ${deviceId} and owner_id = ${user.id} returning *`;
     return { ok: true, device: view(deviceFromRow(r)) };
   }
-  // RLS + guard trigger: for a verified Pi a customer can only change name/location (the Pi reports IP/hostname)
-  const [r] = await t`update nsignage.devices set nickname = ${name || null}, location = ${location || null}
+  // RLS + guard trigger: for a verified Pi a customer can only change name/location/orientation (the Pi reports IP/hostname)
+  const [r] = await t`update nsignage.devices set nickname = ${name || null}, location = ${location || null},
+                                                  display_orientation = ${orientation}
                       where id = ${deviceId} and owner_id = ${user.id} returning *`;
   return { ok: true, device: view(deviceFromRow(r)) };
 }
@@ -245,7 +256,8 @@ async function remove(t, user, deviceId) {
   await t`delete from nsignage.device_receivers where device_id = ${deviceId}`; // a new owner pins the receiver key afresh
   // Unclaim, and let the Pi register a fresh secret (SD card re-flash). Files on the Pi are NOT deleted.
   const [r] = await t`update nsignage.devices
-                      set owner_id = null, added_at = null, added_via = null, nickname = null, location = null, secret_hash = null
+                      set owner_id = null, added_at = null, added_via = null, nickname = null, location = null, secret_hash = null,
+                          display_orientation = 'landscape'
                       where id = ${deviceId} and owner_id = ${user.id} returning id`;
   if (!r) throw httpError(404, 'This Raspberry Pi is not registered to your account.', 'not-owner');
   await t`insert into nsignage.security_events (event, user_id, device_id) values ('device-removed', ${user.id}, ${deviceId})`;

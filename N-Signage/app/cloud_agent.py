@@ -201,6 +201,9 @@ def post_json(url, payload, headers, family=socket.AF_INET):
     u = urllib.parse.urlsplit(url)
     body = json.dumps(payload).encode()
     hdrs = {'Content-Type': 'application/json', 'User-Agent': f'n-signage-cloud-agent/{AGENT_VERSION}', **headers}
+    if u.scheme != 'https' and os.environ.get('NSIGNAGE_ALLOW_HTTP_CLOUD') != '1':
+        # the request carries the device secret: never send it unencrypted (http only for local tests)
+        raise ValueError(f'cloud URL must use https, not {u.scheme!r}')
     if u.scheme == 'https':
         conn = FamilyHTTPSConnection(u.hostname, family, port=u.port or 443, timeout=REQUEST_TIMEOUT,
                                      context=ssl.create_default_context())

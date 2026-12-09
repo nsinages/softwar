@@ -21,7 +21,7 @@ test('Pi agent 2.x download unit tests (Python)', { timeout: 180_000, skip: !pyt
 
 // MPV-install agent (the Pi's real cloud agent): the installed 2.0-ns1 ("V2.1") and the merged 2.2-ns1
 for (const file of ['cloud_agent_v2.1.py']) {
-  test(`MPV agent ${file}: shared V2.1 behaviour (installed V2.1, unchanged) (Python)`, { timeout: 180_000, skip: !python && 'Python not installed' }, () => {
+  test(`MPV agent ${file}: shared V2.1 behaviour + 2.1-ns2 orientation/storage (Python)`, { timeout: 180_000, skip: !python && 'Python not installed' }, () => {
     const r = spawnSync(python, [path.resolve('tests/helpers/test_mpv_agent.py')], {
       encoding: 'utf8', env: { ...process.env, AGENT_FILE: path.resolve('N-Signage/mpv-agent', file), PYTHONUNBUFFERED: '1' },
     });
@@ -31,3 +31,12 @@ for (const file of ['cloud_agent_v2.1.py']) {
     assert.ok(s.tests - s.skipped >= 15, `ran ${s.tests - s.skipped} tests`);
   });
 }
+
+// Playback-time portrait/landscape fitting (MPV options computed from data/display.json)
+test('display layout: portrait/landscape fitting without rotation, stretch or crop (Python)', { timeout: 60_000, skip: !python && 'Python not installed' }, () => {
+  const r = spawnSync(python, [path.resolve('tests/helpers/test_display_layout.py')], { encoding: 'utf8', env: { ...process.env, PYTHONUNBUFFERED: '1' } });
+  assert.equal(r.status, 0, `${r.stderr}\n${r.stdout}`.slice(-6000));
+  const s = JSON.parse((r.stdout || '').trim().split('\n').pop());
+  assert.equal(s.failures + s.errors, 0);
+  assert.ok(s.tests >= 9, `ran ${s.tests} tests`);
+});

@@ -7,6 +7,7 @@
 // =============================================
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { getMe, getAuthConfig, logout as apiLogout, LOGGED_OUT_EVENT } from '../api/authApi';
+import { clearThumbnails } from '../api/thumbApi';
 import { syncCloudDevices } from '../api/cloudApi';
 import { replaceDevices } from '../data/store';
 
@@ -36,6 +37,7 @@ export function AuthProvider({ children }) {
 
   const logout = useCallback(async () => {
     await apiLogout();
+    clearThumbnails(); // decrypted previews must not survive for the next person using this browser
     replaceDevices([]);
     setState({ status: 'out', user: null, error: '', loadError: '', notice: 'You have been logged out.' });
   }, []);

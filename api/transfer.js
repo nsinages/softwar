@@ -10,6 +10,9 @@
 //   GET  action=list     → { transfers }
 //   POST action=cancel   { transferId }
 //   POST action=confirm-key { deviceId, fingerprint }   owner accepts a changed receiver key
+//   POST action=thumbs   { deviceId, epk, names: [...] } → { url, publicKey, fingerprint, tickets, refused, expiresAt }
+//        read-only thumbnail tickets (2 min, one per image name the Pi reported); the browser
+//        fetches GET <url>/v1/thumb/<name> itself and decrypts the reply (shared/thumbCrypto.js)
 //
 // epk = the browser's one-time ECDH P-256 public key (public; its hash goes into the ticket).
 // "completed" is set only by the Pi's own report (api/pi/receiver.js).
@@ -22,6 +25,7 @@ import { ticketsConfigured } from './_lib/tickets.js';
 import {
   createDirectTransfer, ticketFor, renewTicket, requireOwnTransfer, transferView, listTransfers, cancelTransfer,
   expireTransfers, receiverForOwner, receiverView, confirmReceiverKey, epkHash, receiverAuthFailedAt,
+  requireReceiverReady, receiverHasThumbs, thumbTicketsFor,
 } from './_lib/transfers.js';
 
 function requireTickets() {
@@ -117,6 +121,27 @@ export default async function handler(req, res) {
       const result = await withCustomer(req, async (t, { user: me }) => {
         const tr = await requireOwnTransfer(t, me, body.transferId); // allowed even if the Pi was removed meanwhile
         return { ok: true, transfer: transferView(await cancelTransfer(t, tr)) };
+      });
+      return send(res, 200, result);
+    }
+
+    if (action === 'thumbs') {
+      requireTickets();
+      await rateLimit('thumb-tickets', keyHash(user.id), 600, 3600);
+      const deviceId = String(body.deviceId || '');
+      checkDeviceId(deviceId);
+      const hash = epkHash(body.epk);
+      const result = await withCustomer(req, async (t, { user: me }) => {
+        const device = await requireOwnedDevice(t, me, deviceId);   // 404 for anyone but the owner
+        const rc = await receiverForOwner(t, deviceId);
+        requireReceiverReady(device, rc);
+        if (!receiverHasThumbs(rc)) {
+          throw httpError(409, 'This display\'s upload service is too old to show previews. Update it to version 1.2.0 or later.', 'receiver-update-needed');
+        }
+        const { tickets, refused, expiresAt } = thumbTicketsFor(device, body.names, hash);
+        return {
+          ok: true, url: `https://${rc.hostname}`, publicKey: rc.publicKey, fingerprint: rc.fingerprint, tickets, refused, expiresAt,
+        };
       });
       return send(res, 200, result);
     }

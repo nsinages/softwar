@@ -14,6 +14,8 @@ import {
   Play,
 } from 'lucide-react';
 import StatusBadge from './StatusBadge';
+import { StorageMeter, OrientationBadge } from './DeviceDisplayInfo';
+import { deviceStorage } from '../utils/deviceDisplay';
 
 function getStatus(statusEntry) {
   if (!statusEntry) return 'unknown';
@@ -121,6 +123,12 @@ export default function DeviceCard({
           </span>
         </div>
       )}
+
+      {/* Storage (from the Pi's own filesystem report) + orientation */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <StorageMeter online={status === 'online'} storage={deviceStorage(device, statusEntry)} />
+        {device.cloud && <OrientationBadge device={device} />}
+      </div>
 
       {/* Live Pi Data Banner */}
       {status === 'online' && piData && (

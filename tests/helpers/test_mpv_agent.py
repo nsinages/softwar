@@ -105,6 +105,8 @@ class Base(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp(prefix='mpv-agent-'))
         ag.BASE, ag.DATA, ag.MEDIA = self.tmp, self.tmp / 'data', self.tmp / 'media'
         ag.IDENTITY, ag.SECRET = ag.DATA / 'device_identity.json', ag.DATA / 'cloud_secret'
+        if hasattr(ag, 'DISPLAY'):
+            ag.DISPLAY = ag.DATA / 'display.json'
         ag.MEDIA.mkdir(parents=True)
         ag.DATA.mkdir(parents=True)
         self.net = FakeNet()
@@ -289,6 +291,86 @@ class PrivateBlob(Base):
         self.net.status_next = 503
         a.run_command(c)
         self.assertEqual((a.results[0]['ok'], a.results[0]['reason']), (False, 'download-failed'))
+
+
+@unittest.skipUnless('orientation' in ag.CAPABILITIES, 'agent without display orientation support')
+class OrientationAndStorage(Base):
+    """2.1-ns2: website orientation saved for the player; storage reports the filesystem's own "used"."""
+
+    def setUp(self):
+        super().setUp()
+        self._post = ag.post_json
+
+    def tearDown(self):
+        ag.post_json = self._post
+        super().tearDown()
+
+    def agent(self):
+        ag.IDENTITY.write_text(json.dumps({'device_id': '0123456789abcdef'}))
+        return ag.Agent()
+
+    def sync_with(self, response):
+        sent = []
+        ag.post_json = lambda url, payload, bearer: (sent.append(payload) or (200, response))
+        self.agent().sync()
+        return sent[0]
+
+    def test_defaults_to_landscape_and_reports_it(self):
+        payload = self.sync_with({'commands': []})
+        self.assertEqual(payload['display'], {'orientation': 'landscape'})
+        self.assertFalse(ag.DISPLAY.exists(), 'nothing is written when the website sends no orientation')
+
+    def test_portrait_saved_atomically_and_reported_next_sync(self):
+        self.sync_with({'commands': [], 'display': {'orientation': 'portrait'}})
+        self.assertEqual(json.loads(ag.DISPLAY.read_text())['orientation'], 'portrait')
+        self.assertEqual(sorted(p.name for p in ag.DATA.iterdir() if p.name.startswith('.')), [], 'no temp file left')
+        payload = self.sync_with({'commands': [], 'display': {'orientation': 'portrait'}})
+        self.assertEqual(payload['display'], {'orientation': 'portrait'})
+
+    def test_switch_back_to_landscape(self):
+        self.sync_with({'commands': [], 'display': {'orientation': 'portrait'}})
+        self.sync_with({'commands': [], 'display': {'orientation': 'landscape'}})
+        self.assertEqual(ag.read_orientation(), 'landscape')
+
+    def test_unchanged_orientation_is_not_rewritten(self):
+        ag.save_orientation('portrait')
+        before = ag.DISPLAY.stat().st_mtime_ns
+        time.sleep(0.02)
+        self.assertFalse(ag.save_orientation('portrait'))
+        self.assertEqual(ag.DISPLAY.stat().st_mtime_ns, before)
+
+    def test_invalid_values_ignored_and_setting_kept(self):
+        ag.save_orientation('portrait')
+        for bad in ({'orientation': 'sideways'}, {'orientation': None}, 'portrait', None, [1]):
+            self.sync_with({'commands': [], 'display': bad})
+            self.assertEqual(ag.read_orientation(), 'portrait')
+
+    def test_survives_restart_and_offline(self):
+        ag.save_orientation('portrait')
+        def offline(*a):
+            raise OSError('network down')
+        ag.post_json = offline
+        with self.assertRaises(OSError):
+            self.agent().sync()
+        self.assertEqual(ag.read_orientation(), 'portrait', 'a new agent process (reboot) still reads the saved setting')
+
+    def test_corrupt_file_falls_back_to_landscape(self):
+        ag.DISPLAY.write_text('{not json')
+        self.assertEqual(ag.read_orientation(), 'landscape')
+
+    def test_storage_is_the_media_filesystem_with_its_own_used_value(self):
+        seen = []
+        shutil.disk_usage = lambda p: (seen.append(Path(p)) or Usage(15_782_000_000, 5_583_000_000, 9_400_000_000))
+        payload = self.sync_with({'commands': []})
+        self.assertEqual(payload['storage'], {'freeBytes': 9_400_000_000, 'totalBytes': 15_782_000_000, 'usedBytes': 5_583_000_000})
+        self.assertIn(ag.MEDIA, seen, 'measured on the filesystem holding the media folder')
+        self.assertNotEqual(payload['storage']['usedBytes'], 15_782_000_000 - 9_400_000_000, 'not total - free (reserved blocks)')
+
+    def test_media_files_never_touched(self):
+        (ag.MEDIA / 'a.mp4').write_bytes(b'x' * 10)
+        self.sync_with({'commands': [], 'display': {'orientation': 'portrait'}})
+        self.assertEqual(self.media(), ['a.mp4'])
+        self.assertEqual((ag.MEDIA / 'a.mp4').read_bytes(), b'x' * 10)
 
 
 @unittest.skipIf(MERGED, 'baseline of the installed V2.1 only')

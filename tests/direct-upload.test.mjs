@@ -19,6 +19,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { setupEnv, Client, footprint, deleteFootprint } from './helpers/harness.js';
 import { createUploadSession, deriveChunkKey } from '../shared/e2eCrypto.js';
 import { uploadChunks, probeReceiver, TransferError } from '../shared/directUpload.js';
+import { createThumbSession, deriveThumbKey, decryptThumb } from '../shared/thumbCrypto.js';
 
 const IP = '198.51.100.160';
 footprint.ips.add(IP);
@@ -85,9 +86,10 @@ after(async () => {
 });
 
 // The installed V2.1 agent's check-in (only what the website needs)
+let reportedMedia = [];
 const piSync = () => fetch(`${apiUrl}/api/pi/sync`, {
   method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${SECRET}` },
-  body: JSON.stringify({ deviceId: DEV, username: 'ns', hostname: 'ns', localIp: '192.168.137.98', port: 5000, media: [], agentVersion: '2.0-ns1', protocol: 2, capabilities: ['sha256', 'range-resume', 'progress', 'storage'], results: [] }),
+  body: JSON.stringify({ deviceId: DEV, username: 'ns', hostname: 'ns', localIp: '192.168.137.98', port: 5000, media: reportedMedia, agentVersion: '2.0-ns1', protocol: 2, capabilities: ['sha256', 'range-resume', 'progress', 'storage'], results: [] }),
 });
 
 async function startReceiver() {
@@ -291,4 +293,76 @@ test('offline display: refused up front, nothing created; key change: refused un
   const sent = await browserSend(alice, bytes, 'after-key-change.jpg');
   assert.ifError(sent.error);
   assert.equal(sha(fs.readFileSync(path.join(home, 'media', sent.result.savedAs))), sha(bytes));
+});
+
+test('thumbnails: the owner gets end-to-end encrypted previews straight from the Pi; other customers, other files and traversal are refused', { skip: !python && 'no python', timeout: 120000 }, async () => {
+  const { receiverHasThumbs } = await import('../api/_lib/transfers.js');
+  assert.equal(receiverHasThumbs({ version: '1.2.0' }), true);
+  assert.equal(receiverHasThumbs({ version: '1.10.1' }), true);
+  assert.equal(receiverHasThumbs({ version: '1.1.0' }), false, 'older receivers have no /v1/thumb: refused up front');
+  assert.equal(receiverHasThumbs({ version: null }), false);
+
+  // tiny but genuine-looking images (the Pi sends the original when Pillow cannot downscale them)
+  const jpeg = Buffer.concat([Buffer.from('ffd8ffe000104a464946000101', 'hex'), crypto.randomBytes(2000), Buffer.from('ffd9', 'hex')]);
+  const png = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), crypto.randomBytes(1500)]);
+  const files = { 'Shop Front (1).jpg': jpeg, 'promo.jpeg': jpeg, 'logo.png': png, 'clip.mp4': crypto.randomBytes(100) };
+  for (const [n, b] of Object.entries(files)) fs.writeFileSync(path.join(home, 'media', n), b);
+  fs.writeFileSync(path.join(home, 'stolen.jpg'), jpeg);                    // outside media/
+  reportedMedia = Object.entries(files).map(([name, b]) => ({ name, size: b.length, type: name.endsWith('.mp4') ? 'video' : 'image' }));
+  assert.equal((await piSync()).status, 200);
+
+  const images = ['Shop Front (1).jpg', 'promo.jpeg', 'logo.png'];
+  const session = await createThumbSession(DEV);
+  const before = apiBytes.browser;
+  const r = await call(alice, 'thumbs', { deviceId: DEV, epk: session.epk, names: [...images, 'clip.mp4', 'not-reported.jpg', '../stolen.jpg'] });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual(Object.keys(r.body.tickets).sort(), [...images].sort());
+  assert.deepEqual(r.body.refused.sort(), ['../stolen.jpg', 'clip.mp4', 'not-reported.jpg'].sort(), 'videos, unreported names and paths get no ticket');
+  assert.equal(r.body.url, `https://${HOST}`);
+  assert.ok(r.body.expiresAt - Date.now() <= 121_000, 'tickets live 2 minutes');
+  assert.ok(apiBytes.browser - before < 1000, 'the website only receives names and a public key');
+  assert.ok(!JSON.stringify(r.body).includes('192.168.'), 'no private Pi address');
+
+  const fetchImpl = tunnelFetch();
+  const key = await deriveThumbKey(session, r.body.publicKey, r.body.fingerprint);
+  const get = (name, ticket = r.body.tickets[name], epk = session.epk) => fetchImpl(`${r.body.url}/v1/thumb/${encodeURIComponent(name)}`, {
+    method: 'GET', headers: { Authorization: `Bearer ${ticket}`, 'X-NS-EPK': epk },
+  });
+  // several at once, like the Media Library grid
+  const replies = await Promise.all(images.map(async (name) => {
+    const res = await get(name);
+    return { name, res, body: new Uint8Array(await res.arrayBuffer()) };
+  }));
+  for (const { name, res, body } of replies) {
+    assert.equal(res.status, 200, name);
+    assert.ok(!Buffer.from(body).includes(files[name].subarray(0, 64)), `${name}: only ciphertext on the wire`);
+    const mime = res.headers.get('x-ns-type');
+    assert.equal(mime, name.endsWith('.png') ? 'image/png' : 'image/jpeg');
+    const plain = await decryptThumb(key, { deviceId: DEV, name, mime, body });
+    assert.equal(sha(plain), sha(files[name]), `${name}: decrypted bytes are the Pi's file`);
+  }
+  // a reply cannot be passed off as another file
+  await assert.rejects(decryptThumb(key, { deviceId: DEV, name: 'promo.jpeg', mime: 'image/jpeg', body: replies[0].body }));
+
+  const refused = async (res, status, reason) => {
+    const j = await res.json().catch(() => ({}));
+    assert.deepEqual([res.status, j.reason], [status, reason]);
+  };
+  await refused(await get('promo.jpeg', r.body.tickets['logo.png']), 403, 'wrong-file');
+  await refused(await get('clip.mp4', r.body.tickets['logo.png']), 400, 'bad-name');
+  await refused(await get('../stolen.jpg', r.body.tickets['logo.png']), 400, 'bad-name');
+  await refused(await get('logo.png', r.body.tickets['logo.png'], (await createThumbSession(DEV)).epk), 403, 'wrong-key');
+  await refused(await get('logo.png', 'nst1.forged.ticket'), 401, 'bad-ticket');
+
+  // another customer: no tickets, and a copied ticket is useless without the owner's browser key
+  const carol = await customer(`thumb-c-${DEV.slice(0, 6)}`);
+  const other = await createThumbSession(DEV);
+  const denied = await call(carol, 'thumbs', { deviceId: DEV, epk: other.epk, names: images });
+  assert.equal(denied.status, 404);
+  assert.equal(denied.body.reason, 'not-owner');
+  assert.ok(!JSON.stringify(denied.body).includes(HOST), 'no receiver address revealed');
+  await refused(await get('logo.png', r.body.tickets['logo.png'], other.epk), 403, 'wrong-key');
+
+  assert.equal((await call(alice, 'thumbs', { deviceId: DEV, epk: session.epk, names: [] })).status, 400);
+  assert.equal((await call(alice, 'thumbs', { deviceId: DEV, epk: 'bad', names: images })).status, 400);
 });

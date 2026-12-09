@@ -1,0 +1,66 @@
+// =============================================
+// N Signage — storage and orientation formatting for device cards/tables.
+// Pure functions (unit-tested in tests/frontend-utils.test.mjs).
+// =============================================
+
+export const ORIENTATIONS = ['landscape', 'portrait'];
+export const ORIENTATION_LABEL = { landscape: 'Landscape', portrait: 'Portrait' };
+
+const GB = 1024 ** 3; // binary units, like `df -h` on the Pi, shown as "GB"
+
+const validBytes = (v) => Number.isSafeInteger(v) && v >= 0;
+
+/** 5583457484 → "5.2 GB" (one decimal, consistent rounding). */
+export function formatGB(bytes) {
+  return `${(Math.round((bytes / GB) * 10) / 10).toFixed(1)} GB`;
+}
+
+/**
+ * Storage view for a device, or { available: false } when there is nothing trustworthy to show:
+ * the Pi is offline, sent no report, or the numbers are inconsistent. Never a fake zero.
+ *
+ * usedBytes is the filesystem's own "used" (agent 2.1-ns2+). Older agents only report free/total;
+ * then used = total − free, which also counts root-reserved blocks, so it is marked approximate.
+ */
+export function storageView(storage, online) {
+  if (!online || !storage) return { available: false };
+  const { totalBytes, freeBytes, usedBytes } = storage;
+  if (!validBytes(totalBytes) || totalBytes <= 0) return { available: false };
+  let used = usedBytes;
+  let approximate = false;
+  if (!validBytes(used) || used > totalBytes) {
+    if (!validBytes(freeBytes) || freeBytes > totalBytes) return { available: false };
+    used = totalBytes - freeBytes;
+    approximate = true;
+  }
+  const percent = Math.round((used / totalBytes) * 1000) / 10;
+  return {
+    available: true,
+    approximate,
+    usedBytes: used,
+    totalBytes,
+    percent,
+    label: `${formatGB(used)} / ${formatGB(totalBytes)}`,
+    percentLabel: `${percent.toFixed(1)}% used`,
+  };
+}
+
+/** The storage report to show: a live status check (fresher) wins over the device list. */
+export function deviceStorage(device, statusEntry) {
+  return statusEntry?.data?.storage || device?.storage || null;
+}
+
+export const orientationOf = (device) => (device?.orientation === 'portrait' ? 'portrait' : 'landscape');
+
+/**
+ * Has the Pi applied the orientation chosen on the website?
+ *   'applied'     the Pi reported the same orientation
+ *   'pending'     saved on the website; the Pi picks it up on its next sync (e.g. it is offline)
+ *   'unsupported' the Pi's agent does not know orientations yet (needs the agent update)
+ *   'saved'       a name + IP record no Pi has confirmed yet
+ */
+export function orientationStatus(device) {
+  if (!device || device.registration === 'saved') return 'saved';
+  if (!(device.capabilities || []).includes('orientation')) return 'unsupported';
+  return device.reportedOrientation === orientationOf(device) ? 'applied' : 'pending';
+}

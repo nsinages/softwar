@@ -249,7 +249,8 @@ def delete_media(filename):
         return '', 204
 
     # Flask has already URL-decoded the path; do not decode a second time.
-    actual_target = resolve_media_file(filename) or resolve_media_file(secure_filename(filename))
+    # Exact name only: a sanitised fallback could delete a DIFFERENT file ("a b.mp4" → "a_b.mp4").
+    actual_target = resolve_media_file(filename)
 
     if not actual_target:
         logger.warning(f"Delete requested for missing or invalid file: {filename!r}")

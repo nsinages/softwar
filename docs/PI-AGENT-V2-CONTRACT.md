@@ -12,8 +12,9 @@
   `tests/helpers/test_cloud_agent_v2.py`. Not yet run on a real Pi. See §4b.
 - Agent 1.1 (Phase 4) implemented §4 pairing codes only (`capabilities: ["pairing"]`).
 - **Installed MPV-based Pis** (`/home/ns/n-signage`) run their own self-contained agent
-  2.0-ns1 ("V2.1"; unchanged reference copy in `N-Signage/mpv-agent/cloud_agent_v2.1.py`).
-  It stays as it is. **Media no longer travels through sync at all**: the website sends no
+  2.0-ns1 ("V2.1"). `N-Signage/mpv-agent/cloud_agent_v2.1.py` is now **2.1-ns2**: the same
+  agent plus the additive display-orientation and used-storage fields of §4c (2.0-ns1 is in git
+  history for rollback). **Media no longer travels through sync at all**: the website sends no
   download commands. Files go from the browser, end-to-end encrypted, to the separate
   upload receiver (`N-Signage/upload-receiver/`, see [DIRECT-UPLOAD.md](DIRECT-UPLOAD.md)).
   The private-Blob agent 2.2-ns1 prepared earlier is withdrawn.
@@ -173,6 +174,30 @@ Not touched: uploads, media API, playback logic, UDP discovery, the systemd unit
   - interrupted downloads keep it for resume;
   - `.part` files are removed after 72 h, or 1 h after the cloud stops listing the transfer.
 - **Website side:** a late success of a superseded attempt completes the transfer and withdraws the newer command. Repeated reports of the same command are ignored. The relay copy is deleted only after a verified success.
+
+## 4c. Agent 2.1-ns2: display orientation and used storage (additive)
+
+Sync request, new optional fields (validated by `cleanReport`; older agents send neither):
+
+```json
+"capabilities": ["sha256", "range-resume", "progress", "storage", "orientation"],
+"storage": { "freeBytes": 9400000000, "totalBytes": 15782000000, "usedBytes": 5583000000 },
+"display": { "orientation": "portrait" }
+```
+
+- `storage` is `shutil.disk_usage()` of the media folder's filesystem. `usedBytes` is the
+  filesystem's own "used" (as `df`); total − free is not the same because `free` excludes
+  root-reserved blocks. An impossible `usedBytes` (> total) is dropped, never stored.
+- `display.orientation` is what the Pi has saved in `data/display.json` (it reports it back so
+  the website can show "applied" or "pending").
+
+Sync response, new field (every sync, no extra requests): `"display": { "orientation": "landscape" | "portrait" }`,
+the owner's choice for this Pi (`devices.display_orientation`). The agent writes it atomically to
+`data/display.json` only when it changes; the file survives reboots and offline periods. The
+player reads it at playback time and fits each image/video into a 16:9 or 9:16 area with
+black bars (`N-Signage/mpv-agent/display_layout.py`). Media files are never modified.
+A Pi can never change `display_orientation` and a customer can never write `reported_orientation`
+or storage values (`devices_guard`, migration `20261113000000`).
 
 ## 5. Device identity (recommended hardening)
 

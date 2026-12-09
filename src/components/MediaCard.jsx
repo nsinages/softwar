@@ -1,7 +1,7 @@
 // =============================================
 // N Signage — MediaCard Component
 // =============================================
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Film,
   Image as ImageIcon,
@@ -9,8 +9,11 @@ import {
   Play,
   Trash2,
   Eye,
+  Loader2,
 } from 'lucide-react';
 import { piMediaUrl } from '../api/piApi';
+import { isCloudDevice } from '../api/cloudApi';
+import { getThumbnail, cachedThumbnail } from '../api/thumbApi';
 
 const IMAGE_EXTS = /\.(jpg|jpeg|png|gif|webp)$/i;
 const VIDEO_EXTS = /\.(mp4|m4v|webm|mov)$/i;
@@ -41,10 +44,39 @@ function formatDate(dateStr) {
   }
 }
 
+/**
+ * Thumbnail of an image on a cloud display (fetched from the Pi, end-to-end encrypted).
+ * → { url, state: 'idle' | 'loading' | 'ready' | 'error', error }
+ */
+function useCloudThumbnail(device, media, enabled) {
+  const initial = enabled ? cachedThumbnail(device, media) : null;
+  const [thumb, setThumb] = useState({ url: initial, state: initial ? 'ready' : enabled ? 'loading' : 'idle', error: '' });
+  const deviceId = device?.piDeviceId;
+  const name = media.filename || media.name;
+  useEffect(() => {
+    if (!enabled) { setThumb({ url: null, state: 'idle', error: '' }); return undefined; }
+    let live = true;
+    const hit = cachedThumbnail(device, media);
+    setThumb({ url: hit, state: hit ? 'ready' : 'loading', error: '' });
+    if (!hit) {
+      getThumbnail(device, media).then(
+        (url) => { if (live) setThumb({ url, state: 'ready', error: '' }); },
+        (err) => { if (live) setThumb({ url: null, state: 'error', error: err?.message || 'Preview unavailable.' }); },
+      );
+    }
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [enabled, deviceId, name, media.size, media.modified, media.mtime]);
+  return thumb;
+}
+
 export default function MediaCard({ media, device, isCurrent, onDelete, onPreview }) {
   const mediaType = getMediaType(media.filename || media.name);
   const filename = media.filename || media.name || 'unknown';
-  const previewUrl = device ? piMediaUrl(device, filename, media) : null;
+  const lanUrl = device ? piMediaUrl(device, filename, media) : null;
+  const cloudImage = mediaType === 'image' && isCloudDevice(device);
+  const thumb = useCloudThumbnail(device, media, cloudImage);
+  const previewUrl = lanUrl || (cloudImage ? thumb.url : null);
 
   return (
     <div
@@ -71,7 +103,7 @@ export default function MediaCard({ media, device, isCurrent, onDelete, onPrevie
           cursor: 'pointer',
         }}
         onClick={() => onPreview && onPreview(media, previewUrl)}
-        title="Click to preview"
+        title={cloudImage && thumb.state === 'error' ? thumb.error : 'Click to preview'}
       >
         {mediaType === 'image' && previewUrl ? (
           <img
@@ -100,6 +132,8 @@ export default function MediaCard({ media, device, isCurrent, onDelete, onPrevie
         >
           {mediaType === 'video' ? (
             <Film size={36} strokeWidth={1.5} />
+          ) : cloudImage && thumb.state === 'loading' ? (
+            <Loader2 size={26} strokeWidth={1.5} style={{ animation: 'spin 0.8s linear infinite' }} aria-label="Loading preview" />
           ) : mediaType === 'image' ? (
             <ImageIcon size={36} strokeWidth={1.5} />
           ) : (

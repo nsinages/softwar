@@ -33,7 +33,9 @@ function statusAction(device) {
       agent_version: device.agentVersion,
       agent_protocol: device.protocol || 1,
       capabilities: device.capabilities || [],
-      storage: device.storage || null,
+      storage: online ? device.storage || null : null,
+      orientation: device.orientation || 'landscape',
+      reported_orientation: device.reportedOrientation || null,
     },
   };
 }

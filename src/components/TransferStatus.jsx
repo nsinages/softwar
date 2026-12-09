@@ -3,7 +3,7 @@
 // =============================================
 import React from 'react';
 import { RotateCw, X, ShieldCheck, Info } from 'lucide-react';
-import { statusLabel, isActive } from '../utils/transferFormat';
+import { statusLabel, isActive, formatBytes, formatEta } from '../utils/transferFormat';
 
 export default function TransferStatus({ state, onCancel, onRetry }) {
   const label = statusLabel(state);

@@ -92,6 +92,8 @@ function toStoreDevice(d) {
     agentVersion: d.agentVersion || null,
     capabilities: d.capabilities || [],
     storage: d.storage || null,
+    orientation: d.orientation === 'portrait' ? 'portrait' : 'landscape',
+    reportedOrientation: d.reportedOrientation || null,
     addedVia: d.via || null,
     createdAt: d.addedAt ? new Date(d.addedAt).toISOString() : undefined,
   };
@@ -170,10 +172,14 @@ export async function cloudLinkLegacy(deviceId, code = '') {
   }
 }
 
-export async function cloudRename(device, { name, location, ip }) {
+export async function cloudRename(device, { name, location, ip, orientation }) {
   try {
     // IP can only be changed for a saved record (a verified Pi reports its own IP)
-    const body = { name, location, ...(device.registration === 'saved' && ip !== undefined && { ip }) };
+    const body = {
+      name, location,
+      ...(device.registration === 'saved' && ip !== undefined && { ip }),
+      ...(orientation !== undefined && { orientation }),
+    };
     await axios.patch(`/api/devices?deviceId=${encodeURIComponent(device.piDeviceId)}`, body, { timeout: 15000 });
     await syncCloudDevices();
     return { ok: true };
