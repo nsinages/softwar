@@ -4,7 +4,7 @@
 import React from 'react';
 import { HardDrive } from 'lucide-react';
 import {
-  storageView, ORIENTATIONS, ORIENTATION_LABEL, orientationOf, orientationStatus,
+  storageView, ORIENTATIONS, ORIENTATION_LABEL, ORIENTATION_HINT, orientationOf, orientationStatus,
 } from '../utils/deviceDisplay';
 
 /** Small screen-shape preview: a 16:9 or 9:16 outline. */
@@ -33,7 +33,7 @@ export function OrientationBadge({ device }) {
   return (
     <span
       className="orientation-badge"
-      title={hint || `${ORIENTATION_LABEL[o]}: media is fitted into a ${o === 'portrait' ? '9:16' : '16:9'} area`}
+      title={hint || `${ORIENTATION_LABEL[o]}: ${ORIENTATION_HINT[o]}`}
       style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}
     >
       <OrientationIcon orientation={o} />
@@ -43,11 +43,11 @@ export function OrientationBadge({ device }) {
   );
 }
 
-/** Portrait / Landscape choice for the Edit Device form. */
+/** Horizontal / Vertical TV choice for the Edit Device form. */
 export function OrientationPicker({ value, onChange, disabled }) {
   const current = value === 'portrait' ? 'portrait' : 'landscape';
   return (
-    <div role="radiogroup" aria-label="Screen orientation" style={{ display: 'flex', gap: 'var(--space-2)' }}>
+    <div role="radiogroup" aria-label="TV position" style={{ display: 'flex', gap: 'var(--space-2)' }}>
       {ORIENTATIONS.map((o) => {
         const selected = current === o;
         return (
@@ -63,8 +63,7 @@ export function OrientationPicker({ value, onChange, disabled }) {
           >
             <OrientationIcon orientation={o} size={18} />
             <span>{ORIENTATION_LABEL[o]}</span>
-            <span style={{ opacity: 0.7, fontSize: 'var(--text-xs)' }}>{o === 'portrait' ? '9:16' : '16:9'}</span>
-          </button>
+                      </button>
         );
       })}
     </div>

@@ -90,7 +90,7 @@ export default function CloudDashboardDevices({ devices, statusMap }) {
               {devices.map((d) => {
                 const st = statusMap[d.id];
                 const saved = d.registration === 'saved';
-                const lastSeen = saved ? null : st?.lastSeen || d.lastSeen;
+                const lastSeen = saved ? null : st?.lastSeen || null; // last time THIS browser reached it (localStorage)
                 const status = deviceState(d, statusMap);
                 return (
                   <tr key={d.id}>

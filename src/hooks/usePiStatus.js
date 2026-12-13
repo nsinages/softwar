@@ -1,30 +1,49 @@
 // =============================================
 // N Signage V2 — usePiStatus Hook
-// Polls all Pi devices on an interval
+// Checks all Pi devices on an interval. One shared poller for the whole app,
+// however many components use the hook (the shell and the Dashboard used to
+// poll twice). Cloud displays are checked by this browser on their IP and the
+// results kept in localStorage (api/localHealth.js), so the last known status
+// shows immediately and no database is involved. Paused while the tab is hidden.
 // =============================================
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect } from 'react';
 import { checkAllDevices } from '../api/piApi';
-import { getDevices, getSettings } from '../data/store';
+import { readHealthCache, entryFromCache } from '../api/localHealth';
+import { getDevices, getSettings, DEVICES_CHANGED_EVENT } from '../data/store';
 
-/**
- * @param {number} [overrideInterval] - Override poll interval in seconds
- * @returns {{
- *   statusMap: Object,   // device id -> { ok, data, error, latency, checkedAt }
- *   isChecking: boolean,
- *   lastChecked: Date|null,
- *   refresh: function
- * }}
- */
-export function usePiStatus(overrideInterval = null) {
-  const [statusMap, setStatusMap] = useState({});
-  const [isChecking, setIsChecking] = useState(false);
-  const [lastChecked, setLastChecked] = useState(null);
+const shared = {
+  statusMap: {},
+  isChecking: false,
+  lastChecked: null,
+  listeners: new Set(),
+  timer: null,
+  intervalMs: 0,
+  inFlight: null,
+};
 
-  const refresh = useCallback(async () => {
-    const devices = getDevices();
-    if (devices.length === 0) return;
-    setIsChecking(true);
+const notify = () => shared.listeners.forEach((fn) => fn());
+
+/** Last results this browser saved for the account's cloud displays. */
+function cachedMap() {
+  const cache = readHealthCache();
+  const map = {};
+  getDevices().forEach((d) => {
+    const e = d.piDeviceId ? entryFromCache(cache[d.piDeviceId]) : null;
+    if (e) map[d.id] = e;
+  });
+  return map;
+}
+
+const hidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden';
+
+async function refresh() {
+  if (shared.inFlight) return shared.inFlight;
+  const devices = getDevices();
+  if (devices.length === 0) return undefined;
+  shared.isChecking = true;
+  notify();
+  shared.inFlight = (async () => {
     try {
       const results = await checkAllDevices(devices);
       const checkedAt = new Date();
@@ -32,22 +51,74 @@ export function usePiStatus(overrideInterval = null) {
       Object.entries(results).forEach(([id, result]) => {
         enriched[id] = { ...result, checkedAt };
       });
-      setStatusMap(enriched);
-      setLastChecked(checkedAt);
+      shared.statusMap = enriched;
+      shared.lastChecked = checkedAt;
     } finally {
-      setIsChecking(false);
+      shared.isChecking = false;
+      shared.inFlight = null;
+      notify();
     }
-  }, []);
+  })();
+  return shared.inFlight;
+}
+
+function start(intervalMs) {
+  if (shared.timer && shared.intervalMs === intervalMs) return;
+  clearInterval(shared.timer);
+  shared.intervalMs = intervalMs;
+  shared.timer = setInterval(() => { if (!hidden()) refresh(); }, intervalMs);
+}
+
+function stop() {
+  clearInterval(shared.timer);
+  shared.timer = null;
+}
+
+function onVisible() {
+  if (!hidden()) refresh();
+}
+
+function onDevicesChanged() {
+  // A new account or device list: show what this browser knows for it right away
+  shared.statusMap = { ...cachedMap(), ...pick(shared.statusMap) };
+  notify();
+  if (!hidden()) refresh();
+}
+
+/** Keep only entries for devices that are still in the list. */
+function pick(map) {
+  const ids = new Set(getDevices().map((d) => d.id));
+  return Object.fromEntries(Object.entries(map).filter(([id]) => ids.has(id)));
+}
+
+/**
+ * @param {number} [overrideInterval] - Override poll interval in seconds
+ * @returns {{ statusMap: Object, isChecking: boolean, lastChecked: Date|null, refresh: function }}
+ */
+export function usePiStatus(overrideInterval = null) {
+  const [, setTick] = useState(0);
 
   useEffect(() => {
-    const interval = (overrideInterval ?? getSettings().pollInterval) * 1000;
-    const first = setTimeout(refresh, 0);
-    const timer = setInterval(refresh, interval);
+    const listener = () => setTick((n) => n + 1);
+    const first = shared.listeners.size === 0;
+    shared.listeners.add(listener);
+    if (first) {
+      shared.statusMap = { ...cachedMap(), ...pick(shared.statusMap) };
+      document.addEventListener('visibilitychange', onVisible);
+      window.addEventListener(DEVICES_CHANGED_EVENT, onDevicesChanged);
+      if (!hidden()) setTimeout(refresh, 0);
+    }
+    start((overrideInterval ?? getSettings().pollInterval) * 1000);
+    listener();
     return () => {
-      clearTimeout(first);
-      clearInterval(timer);
+      shared.listeners.delete(listener);
+      if (shared.listeners.size === 0) {
+        stop();
+        document.removeEventListener('visibilitychange', onVisible);
+        window.removeEventListener(DEVICES_CHANGED_EVENT, onDevicesChanged);
+      }
     };
-  }, [refresh, overrideInterval]);
+  }, [overrideInterval]);
 
-  return { statusMap, isChecking, lastChecked, refresh };
+  return { statusMap: shared.statusMap, isChecking: shared.isChecking, lastChecked: shared.lastChecked, refresh };
 }

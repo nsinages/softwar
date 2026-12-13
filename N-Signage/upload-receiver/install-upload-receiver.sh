@@ -133,10 +133,29 @@ fi
 
 for u in "${UNITS[@]}"; do run install -o root -g root -m 0644 "$HERE/$u" "/etc/systemd/system/$u"; done
 run systemctl daemon-reload
-run systemctl enable --now n-signage-upload.service
-[ "$DRY" = 1 ] || sleep 3
-run curl -fsS -m 5 http://127.0.0.1:8090/v1/health
-run systemctl enable --now n-signage-tunnel.service
+# Enable BOTH units before any check: a slow or failing check must never leave the tunnel disabled
+# (that left installs with a running receiver but a tunnel that never started → Cloudflare error 1033).
+run systemctl enable n-signage-upload.service n-signage-tunnel.service
+run systemctl restart n-signage-upload.service
+run systemctl restart n-signage-tunnel.service
+
+# wait_for <seconds> <description> <command…>: poll instead of a fixed sleep (a Pi 3B+ can need >3 s)
+wait_for() {
+  local secs="$1" what="$2"; shift 2
+  [ "$DRY" = 1 ] && { echo "[dry-run] wait up to ${secs}s for $what"; return 0; }
+  for _ in $(seq "$secs"); do "$@" >/dev/null 2>&1 && { echo "  OK    $what"; return 0; }; sleep 1; done
+  echo "  FAIL  $what (after ${secs}s)"; return 1
+}
+INSTALL_OK=1
+wait_for 60 "receiver answers on 127.0.0.1:8090" curl -fsS -m 5 http://127.0.0.1:8090/v1/health || INSTALL_OK=0
+wait_for 60 "tunnel connected to Cloudflare" \
+  sh -c "journalctl -u n-signage-tunnel --since '-5 min' --no-pager | grep -q 'Registered tunnel connection'" || INSTALL_OK=0
+if [ "$INSTALL_OK" = 0 ]; then
+  echo "WARNING: installed and enabled, but not healthy yet. Diagnose with:"
+  echo "  sudo $0 --status"
+  echo "  sudo journalctl -u n-signage-upload -n 30 --no-pager"
+  echo "  sudo journalctl -u n-signage-tunnel -n 30 --no-pager"
+fi
 
 echo "Existing services after install (must be unchanged):"; existing_states
 echo "Check: journalctl -u n-signage-upload -n 20 --no-pager   (key fingerprint, heartbeat)"

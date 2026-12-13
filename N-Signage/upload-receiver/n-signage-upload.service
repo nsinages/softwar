@@ -3,6 +3,8 @@ Description=N-Signage direct upload receiver (end-to-end encrypted, 127.0.0.1 on
 Documentation=file:///home/ns/n-signage/upload/README
 After=network-online.target
 Wants=network-online.target
+# The receiver is useless without its tunnel: starting it (boot, restart) always starts the tunnel too.
+Wants=n-signage-tunnel.service
 
 [Service]
 Type=simple

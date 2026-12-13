@@ -21,6 +21,7 @@ import { getPiStatus, uploadMedia } from '../api/piApi';
 import { isCloudDevice, isCloudMode } from '../api/cloudApi';
 import { sendFileDirect, retryTransferWithFile, precheckFile, checkUploadReadiness } from '../api/transferApi';
 import { findLanRoute, uploadLan } from '../api/lanUpload';
+import { bridgeEligible, openBridgeWindow, closeBridgeWindow, uploadViaBridge } from '../api/lanBridge';
 import { IMAGE_EXTS, VIDEO_EXTS } from '../../shared/mediaTypes';
 import UploadPanel from '../components/UploadPanel';
 import TransferStatus from '../components/TransferStatus';
@@ -51,6 +52,7 @@ export default function Upload() {
   const controllers = useRef({});   // device id -> AbortController (cloud transfers)
   const speeds = useRef({});        // device id -> { t, b, rate }
   const sentFile = useRef(null);    // the file of the current deployment (for retries)
+  const bridgeWin = useRef(null);   // helper window for same-Wi-Fi uploads from the https site
   const cloud = isCloudMode();
 
   const devicesList = useMemo(() => {
@@ -78,10 +80,20 @@ export default function Upload() {
     setPiStatuses(loadingStates);
 
     // Cloud displays: also the direct-upload readiness (receiver, tunnel), checked from this browser
+    // A display that answers directly on this Wi-Fi is uploaded to over the LAN (runRelay →
+    // findLanRoute), so its readiness must not depend on the remote tunnel address.
+    const uploadReadiness = async c => {
+      if (await findLanRoute(c).catch(() => null)) return { ready: true, lan: true };
+      const remote = await checkUploadReadiness(c.piDeviceId).catch(() => null);
+      // https site + display on a private IP: sent over this Wi-Fi through the display's own
+      // helper page (lanBridge). The remote address only matters as a fallback.
+      if (bridgeEligible(c)) return { ready: true, lan: true, bridge: true, remoteReady: Boolean(remote?.ready) };
+      return remote;
+    };
     const promises = list.map(async c => {
       const [res, upload] = await Promise.all([
         getPiStatus(c),
-        isCloudDevice(c) ? checkUploadReadiness(c.piDeviceId).catch(() => null) : null,
+        isCloudDevice(c) ? uploadReadiness(c) : null,
       ]);
       return { id: c.id, status: upload ? { ...res, upload } : res };
     });
@@ -202,6 +214,16 @@ export default function Upload() {
     speeds.current[id] = null;
     // Development only (VITE_LAN_DIRECT_UPLOAD): the customer's own Pi on this network gets the
     // file straight from the browser. Not reachable / identity mismatch → normal cloud transfer.
+    if (!transferId && bridgeEligible(device)) {
+      patch(id, { status: 'checking', progress: 0, error: undefined, lan: true, relay: false });
+      const r = await runBridge(id, device, file, ac);
+      // Only when the display's page never answered (nothing sent) AND its remote secure address
+      // works, fall back to the encrypted remote transfer; otherwise show the local result.
+      if (!(r.unreachable && piStatuses[id]?.upload?.remoteReady)) {
+        delete controllers.current[id];
+        return;
+      }
+    }
     if (!transferId) {
       patch(id, { status: 'pending', progress: 0, error: undefined, lan: false });
       const base = await findLanRoute(device, { signal: ac.signal });
@@ -238,6 +260,29 @@ export default function Upload() {
     else patch(id, { status: r.cancelled ? 'cancelled' : 'failed', relay: false, lan: true, savedAs: r.savedAs, error: r.error });
   }
 
+  // https site → display on this Wi-Fi through the display's helper window (see lanBridge.js)
+  async function runBridge(id, device, file, ac) {
+    const r = await uploadViaBridge(bridgeWin.current, device, file, {
+      signal: ac.signal,
+      onProgress: (loaded, total) => onRelayUpdate(id, { phase: 'uploading', loaded, total }),
+      onProcessing: () => patch(id, { status: 'confirming' }),
+    });
+    if (r.ok) patch(id, { status: 'success', relay: false, lan: true, savedAs: r.savedAs, error: undefined });
+    else patch(id, { status: r.cancelled ? 'cancelled' : 'failed', relay: false, lan: true, savedAs: r.savedAs, error: r.error });
+    return r;
+  }
+
+  // Must run synchronously inside the click handler (pop-up blockers)
+  function openBridgeFor(ids, devices) {
+    if (!ids.some(id => bridgeEligible(devices.find(c => c.id === id)))) return true;
+    bridgeWin.current = openBridgeWindow();
+    if (!bridgeWin.current) {
+      setFileError('Your browser blocked the N-Signage upload window. Allow pop-ups for this site, then press Upload again.');
+      return false;
+    }
+    return true;
+  }
+
   async function runLan(id, device, file) {
     patch(id, { status: 'uploading', progress: 0 });
     const statusRes = await getPiStatus(device);
@@ -257,11 +302,12 @@ export default function Upload() {
     const targets = [...selectedDevices];
     const file = selectedFile;
     const allDevices = getDevices();
+    if (!openBridgeFor(targets, allDevices)) return;
 
     // Cloud: check type, real content (magic bytes) before anything is uploaded
     if (targets.some(id => isCloudDevice(allDevices.find(c => c.id === id)))) {
       const err = await precheckFile(file);
-      if (err) { setFileError(err); return; }
+      if (err) { setFileError(err); closeBridgeWindow(bridgeWin.current); return; }
     }
 
     sentFile.current = file;
@@ -282,6 +328,7 @@ export default function Upload() {
       else await runLan(id, device, file);
     }
     cancelledAll.current = false;
+    closeBridgeWindow(bridgeWin.current);
     setStep(STEP.RESULT);
   }
 
@@ -306,9 +353,11 @@ export default function Upload() {
     const file = sentFile.current || selectedFile;
     if (!device || !file) return;
     if (isCloudDevice(device)) {
+      if (bridgeEligible(device) && !openBridgeFor([id], [device])) return;
       // A failed transfer is resumed where the display stopped (same file, checked by SHA-256);
       // a cancelled one is sent again as a new transfer.
       await runRelay(id, device, file, state.status === 'failed' ? state.transferId : null);
+      closeBridgeWindow(bridgeWin.current);
     } else {
       await runLan(id, device, file);
     }
@@ -493,7 +542,10 @@ export default function Upload() {
                             </div>
                             {statusObj.upload && (
                               <div style={{ fontSize: '11px', marginTop: 2, color: statusObj.upload.ready ? 'var(--success)' : 'var(--warning)' }}>
-                                {statusObj.upload.ready ? 'Secure upload ready' : statusObj.upload.message}
+                                {statusObj.upload.ready
+                                  ? (statusObj.upload.bridge ? 'Ready: upload when this device is on the same Wi-Fi as the display'
+                                    : statusObj.upload.lan ? 'Ready: direct upload on this Wi-Fi' : 'Secure upload ready')
+                                  : statusObj.upload.message}
                               </div>
                             )}
                           </div>
@@ -601,7 +653,7 @@ export default function Upload() {
                   )}
                   <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', textAlign: 'center' }}>
                     {cloud
-                      ? 'Files are encrypted in this browser and sent directly to each display. The N-Signage website never stores or sees your media. Success is shown only after the display confirms it saved the file.'
+                      ? 'Files go straight from this device to each display over your Wi-Fi (a small N-Signage window opens while it sends: allow pop-ups). The N-Signage website never stores or sees your media. Success is shown only after the display confirms it saved the file.'
                       : 'Files are transferred over LAN directly to each display unit.'}
                   </p>
                 </div>

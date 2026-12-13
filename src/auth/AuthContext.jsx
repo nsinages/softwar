@@ -10,6 +10,7 @@ import { getMe, getAuthConfig, logout as apiLogout, LOGGED_OUT_EVENT } from '../
 import { clearThumbnails } from '../api/thumbApi';
 import { syncCloudDevices } from '../api/cloudApi';
 import { replaceDevices } from '../data/store';
+import { setHealthAccount } from '../api/localHealth';
 
 const AuthContext = createContext(null);
 
@@ -20,6 +21,7 @@ export function AuthProvider({ children }) {
 
   /** Logged in: load this account's devices, then show the app. */
   const enter = useCallback(async (user) => {
+    setHealthAccount(user?.id); // display health is cached in localStorage per account
     const res = await syncCloudDevices();
     if (!res.ok) replaceDevices([]); // never show a stale or previous user's list
     setState({ status: 'in', user, error: '', loadError: res.ok ? '' : res.error, notice: '' });
@@ -30,6 +32,7 @@ export function AuthProvider({ children }) {
     const me = await getMe();
     if (me.ok) await enter(me.user);
     else if (me.loggedOut) {
+      setHealthAccount('');
       replaceDevices([]);
       setState({ status: 'out', user: null, error: '', loadError: '', notice: '' });
     } else setState({ status: 'error', user: null, error: me.error, loadError: '', notice: '' });
@@ -38,6 +41,7 @@ export function AuthProvider({ children }) {
   const logout = useCallback(async () => {
     await apiLogout();
     clearThumbnails(); // decrypted previews must not survive for the next person using this browser
+    setHealthAccount('');
     replaceDevices([]);
     setState({ status: 'out', user: null, error: '', loadError: '', notice: 'You have been logged out.' });
   }, []);
@@ -52,6 +56,7 @@ export function AuthProvider({ children }) {
     check();
     // Session expired or revoked (logout elsewhere, password changed): back to login
     const onLoggedOut = () => {
+      setHealthAccount('');
       replaceDevices([]);
       setState({ status: 'out', user: null, error: '', loadError: '', notice: 'Your session ended. Please log in again.' });
     };

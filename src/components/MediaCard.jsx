@@ -70,13 +70,15 @@ function useCloudThumbnail(device, media, enabled) {
   return thumb;
 }
 
-export default function MediaCard({ media, device, isCurrent, onDelete, onPreview }) {
+export default function MediaCard({ media, device, isCurrent, onDelete, onPreview, lanPreview }) {
   const mediaType = getMediaType(media.filename || media.name);
   const filename = media.filename || media.name || 'unknown';
   const lanUrl = device ? piMediaUrl(device, filename, media) : null;
-  const cloudImage = mediaType === 'image' && isCloudDevice(device);
+  // lanPreview: small picture made by the display over the same Wi-Fi (images and videos)
+  const cloudImage = mediaType === 'image' && isCloudDevice(device) && !lanPreview;
   const thumb = useCloudThumbnail(device, media, cloudImage);
-  const previewUrl = lanUrl || (cloudImage ? thumb.url : null);
+  const previewUrl = lanUrl || (mediaType === 'image' ? lanPreview : null) || (cloudImage ? thumb.url : null);
+  const pictureUrl = mediaType === 'image' ? previewUrl : lanPreview;
 
   return (
     <div
@@ -105,9 +107,9 @@ export default function MediaCard({ media, device, isCurrent, onDelete, onPrevie
         onClick={() => onPreview && onPreview(media, previewUrl)}
         title={cloudImage && thumb.state === 'error' ? thumb.error : 'Click to preview'}
       >
-        {mediaType === 'image' && previewUrl ? (
+        {pictureUrl ? (
           <img
-            src={previewUrl}
+            src={pictureUrl}
             alt={filename}
             loading="lazy"
             style={{ width: '100%', height: '100%', objectFit: 'cover' }}
@@ -122,7 +124,7 @@ export default function MediaCard({ media, device, isCurrent, onDelete, onPrevie
 
         <div
           style={{
-            display: mediaType === 'image' && previewUrl ? 'none' : 'flex',
+            display: pictureUrl ? 'none' : 'flex',
             alignItems: 'center',
             justifyContent: 'center',
             width: '100%',

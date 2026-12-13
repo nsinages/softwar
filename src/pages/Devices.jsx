@@ -26,7 +26,7 @@ import StatusBadge from '../components/StatusBadge';
 import ConfirmModal from '../components/ConfirmModal';
 import PiDiscoveryPanel from '../components/PiDiscoveryPanel';
 import { OrientationBadge, OrientationPicker, StorageMeter } from '../components/DeviceDisplayInfo';
-import { orientationOf } from '../utils/deviceDisplay';
+import { orientationOf, ORIENTATION_HINT } from '../utils/deviceDisplay';
 import { isValidPiName, piNameMatch, PI_NAME_HINT } from '../../shared/piName';
 
 const EMPTY_FORM = {
@@ -702,15 +702,15 @@ export default function Devices() {
                   )}
                 </div>
                 <div className="form-group">
-                  <label className="form-label">Screen orientation</label>
+                  <label className="form-label">TV position</label>
                   <OrientationPicker
                     value={form.orientation}
                     disabled={submitting}
                     onChange={o => setForm(f => ({ ...f, orientation: o }))}
                   />
                   <span className="form-hint">
-                    Every image and video on this display, old and new, is fitted into a {form.orientation === 'portrait' ? 'vertical 9:16' : 'horizontal 16:9'} area
-                    with black bars where needed. The screen itself is not rotated and the media files are not changed.
+                    {ORIENTATION_HINT[form.orientation === 'portrait' ? 'portrait' : 'landscape']} Applies to all media on this
+                    display, old and new; the media files themselves are not changed.
                   </span>
                 </div>
                 {getDevices().find(d => d.id === editId)?.registration === 'saved' && (

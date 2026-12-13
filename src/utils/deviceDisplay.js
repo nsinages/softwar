@@ -4,7 +4,12 @@
 // =============================================
 
 export const ORIENTATIONS = ['landscape', 'portrait'];
-export const ORIENTATION_LABEL = { landscape: 'Landscape', portrait: 'Portrait' };
+// Stored values stay 'landscape' / 'portrait' (database, API, Pi agent); customers see Horizontal / Vertical.
+export const ORIENTATION_LABEL = { landscape: 'Horizontal', portrait: 'Vertical' };
+export const ORIENTATION_HINT = {
+  landscape: 'The TV stands normally. Every image and video is shown upright and fitted to the screen.',
+  portrait: 'The TV is mounted on its side. Every image and video is rotated to stand upright and fill the tall screen.',
+};
 
 const GB = 1024 ** 3; // binary units, like `df -h` on the Pi, shown as "GB"
 

@@ -27,9 +27,21 @@ export function isLocalAddress(raw) {
   return LOCAL_RX.test(ip);
 }
 
-function lookupPublicIpv4() {
+// Some networks intercept https://1.1.1.1 (untrusted certificate), so fall back to
+// other Cloudflare trace hosts that report the same public address.
+const TRACE_HOSTS = ['1.1.1.1', 'www.cloudflare.com', 'one.one.one.one'];
+
+async function lookupPublicIpv4() {
+  for (const host of TRACE_HOSTS) {
+    const ip = await traceIpv4(host);
+    if (ip) return ip;
+  }
+  return null;
+}
+
+function traceIpv4(host) {
   return new Promise((resolve) => {
-    const req = https.get({ host: '1.1.1.1', path: '/cdn-cgi/trace', family: 4, timeout: 4000 }, (res) => {
+    const req = https.get({ host, path: '/cdn-cgi/trace', family: 4, timeout: 4000 }, (res) => {
       let body = '';
       res.setEncoding('utf8');
       res.on('data', (c) => { body += c; if (body.length > 4096) req.destroy(); });

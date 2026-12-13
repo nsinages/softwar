@@ -6,8 +6,9 @@
 import axios from 'axios';
 import { getSettings } from '../data/store';
 import {
-  isCloudDevice, cloudStatus, cloudMedia, cloudDelete,
+  isCloudDevice, cloudMedia, cloudDelete,
 } from './cloudApi';
+import { checkLocalHealth } from './localHealth';
 import { sendFileDirect } from './transferApi';
 import { MEDIA_TYPES, IMAGE_EXTS, VIDEO_EXTS, checkMediaFile } from '../../shared/mediaTypes';
 
@@ -56,8 +57,10 @@ function authHeaders() {
 
 /**
  * URL of a media file on a Pi, usable in <img>/<video> src.
- * Cloud devices: always null. The website keeps no copy of any media, and a
- * hosted website cannot load files straight from the Pi.
+ * Cloud devices: always null. The website keeps no copy of any media, and browsers block pages
+ * from loading files from local-network devices (mixed content on https; Chrome's Local Network
+ * Access on http). The Media page gets previews through the Pi's helper window instead
+ * (lanBridge.js).
  */
 export function piMediaUrl(device, filename) {
   if (isCloudDevice(device)) return null;
@@ -101,7 +104,8 @@ function normalizeError(error, context = 'Operation') {
  * @returns {Promise<{ok: boolean, data?: object, error?: string, latency?: number}>}
  */
 export async function getPiStatus(device) {
-  if (isCloudDevice(device)) return cloudStatus(device);
+  // Cloud accounts: checked by this browser on the Pi's IP, cached in localStorage (no database call)
+  if (isCloudDevice(device)) return checkLocalHealth(device);
   const start = Date.now();
   try {
     const res = await axios.get(`${piUrl(device.ip, devicePort(device))}/api/status`, {
