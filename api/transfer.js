@@ -20,7 +20,7 @@ import {
   send, handleError, httpError, readJsonBody, requireSameOrigin, keyHash, DEVICE_ID_RX, SAVED_ID_RX,
 } from './_lib/cloud.js';
 import { requireUser, withCustomer, requireOwnedDevice } from './_lib/auth.js';
-import { asSystem, rateLimit } from './_lib/db.js';
+import { asSystem, setContext, rateLimit } from './_lib/db.js';
 import { ticketsConfigured } from './_lib/tickets.js';
 import {
   createDirectTransfer, ticketFor, renewTicket, requireOwnTransfer, transferView, listTransfers, cancelTransfer,
@@ -42,13 +42,18 @@ function checkDeviceId(deviceId) {
   if (!DEVICE_ID_RX.test(deviceId)) throw httpError(400, 'Invalid device id');
 }
 
-/** Extra facts for receiverStatus(): is ticket signing configured, and was this Pi's receiver refused lately? */
-async function statusFacts(deviceId) {
+/**
+ * Extra facts for receiverStatus(): is ticket signing configured, and was this Pi's receiver
+ * refused lately? Read inside the customer's own transaction (after the ownership check, so
+ * nothing about another customer's Pi is revealed): a short switch to the 'system' context and back.
+ */
+async function statusFacts(t, user, deviceId) {
   let authFailedAt = null;
+  await setContext(t, 'system');
   try {
-    authFailedAt = await asSystem((t) => receiverAuthFailedAt(t, deviceId));
-  } catch (err) {
-    console.warn('[N-SIGNAGE UPLOAD] auth-failure lookup', err.message);
+    authFailedAt = await receiverAuthFailedAt(t, deviceId);
+  } finally {
+    await setContext(t, 'user', { user: user.id });
   }
   return { ticketsReady: ticketsConfigured(), authFailedAt };
 }
@@ -64,9 +69,6 @@ export default async function handler(req, res) {
 
     if (req.method === 'GET') {
       if (!['list', 'status', 'target'].includes(action)) throw httpError(404, 'Unknown action');
-      // looked up OUTSIDE the customer transaction (no nested pool connection); used only after
-      // the ownership check below, so nothing about another customer's Pi is revealed
-      const facts = action === 'target' && DEVICE_ID_RX.test(String(req.query?.deviceId || '')) ? await statusFacts(String(req.query.deviceId)) : null;
       const result = await withCustomer(req, async (t, { user }) => {
         if (action === 'list') return { ok: true, transfers: await listTransfers(t, user) };
         if (action === 'status') return { ok: true, transfer: transferView(await requireOwnTransfer(t, user, req.query?.id)) };
@@ -74,6 +76,7 @@ export default async function handler(req, res) {
         checkDeviceId(deviceId);
         const device = await requireOwnedDevice(t, user, deviceId);
         const rc = await receiverForOwner(t, deviceId);
+        const facts = await statusFacts(t, user, deviceId);
         return { ok: true, receiver: receiverView(rc, device, Date.now(), facts) };
       });
       return send(res, 200, result);
@@ -94,10 +97,10 @@ export default async function handler(req, res) {
       } catch (err) {
         console.warn('[N-SIGNAGE TRANSFER] cleanup', err.message);
       }
-      const facts = await statusFacts(deviceId); // outside the transaction; used only after the ownership check
       const result = await withCustomer(req, async (t, { user: me }) => {
         const device = await requireOwnedDevice(t, me, deviceId);
         const rc = await receiverForOwner(t, deviceId);
+        const facts = await statusFacts(t, me, deviceId);
         const tr = await createDirectTransfer(t, me, device, rc, body, facts);
         return ticketResponse(tr, rc, ticketFor(tr, epkHash(body.epk)));
       });

@@ -97,7 +97,7 @@ TAG = 16
 STORAGE_MARGIN = 200 * MiB
 CLOCK_SKEW = 120
 MAX_TICKET_LIFE = 3600
-HEARTBEAT_S = 30
+HEARTBEAT_S = 120  # each heartbeat = 1 website request; the website treats the receiver as online for 5 min
 PART_MAX_AGE = 72 * 3600
 MAX_CONCURRENT_CHUNKS = 2
 EXTENSIONS = {'mp4', 'webm', 'mov', 'avi', 'mkv', 'm4v', 'jpg', 'jpeg', 'png', 'gif', 'bmp', 'webp'}

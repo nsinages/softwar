@@ -90,7 +90,7 @@ Media bytes ──► Vercel Blob (temporary relay copy) ──► Pi;  copy del
 | `DATABASE_POOL_MAX` | Vercel | no | Client connections per function instance (default 3, max 10) |
 | `BLOB_READ_WRITE_TOKEN` | Vercel | for cloud uploads | Vercel Blob store (temporary relay only) |
 | `CRON_SECRET` | Vercel | yes | Any long random value (daily cleanup) |
-| `NSIGNAGE_IDLE_POLL_SECONDS` | Vercel | no | How often idle Pis sync (default 15; raise to cut database egress) |
+| `NSIGNAGE_IDLE_POLL_SECONDS` | Vercel | no | How often idle Pis that belong to an account sync (default 60, max 300; unclaimed Pis always use 15). Online window = 3 × this |
 | `NSIGNAGE_BLOB_ACCESS`, `NSIGNAGE_MAX_UPLOAD_MB`, `NSIGNAGE_TRANSFER_TTL_HOURS`, `NSIGNAGE_SESSION_DAYS`, `NSIGNAGE_NETWORK_CLAIM`, `NSIGNAGE_PURGE_LEGACY_BLOBS` | Vercel | no | Unchanged; see [ACCOUNTS-AND-TRANSFERS.md §7](ACCOUNTS-AND-TRANSFERS.md) |
 
 **Not used:**

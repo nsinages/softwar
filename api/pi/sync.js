@@ -21,7 +21,7 @@
 // then everything else in the Pi's own 'device' RLS context.
 import {
   sha256, safeEqual, clientIp, networkKey, send, handleError, httpError, readJsonBody, bearerSecret, keyHash,
-  DEVICE_ID_RX, cleanReport, cleanResults, canReplaceSecret, IDLE_POLL_SECONDS, BUSY_POLL_SECONDS,
+  DEVICE_ID_RX, cleanReport, cleanResults, canReplaceSecret, IDLE_POLL_SECONDS, UNCLAIMED_POLL_SECONDS, BUSY_POLL_SECONDS,
 } from '../_lib/cloud.js';
 import { withContext, setContext, ms, rateLimit } from '../_lib/db.js';
 
@@ -116,7 +116,7 @@ export default async function handler(req, res) {
       ok: true,
       serverTime: Date.now(),
       commands,
-      pollSeconds: commands.length ? BUSY_POLL_SECONDS : IDLE_POLL_SECONDS,
+      pollSeconds: commands.length ? BUSY_POLL_SECONDS : registered ? IDLE_POLL_SECONDS : UNCLAIMED_POLL_SECONDS,
       registered,
       display: { orientation },
     });

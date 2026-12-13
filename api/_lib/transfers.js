@@ -27,7 +27,7 @@ const MiB = 1024 * 1024;
 export const MAX_UPLOAD_BYTES = Math.max(1, Math.min(Number(process.env.NSIGNAGE_MAX_UPLOAD_MB) || DEFAULT_MAX_UPLOAD_MB, DEFAULT_MAX_UPLOAD_MB)) * MiB;
 export const TRANSFER_TTL_S = Math.max(1, Number(process.env.NSIGNAGE_TRANSFER_TTL_HOURS) || 24) * 3600;
 export const CHUNK_BYTES = 4 * MiB;                 // plaintext per chunk (Cloudflare Free allows 100 MB per request)
-export const RECEIVER_ONLINE_MS = 90_000;           // the receiver heartbeats every 30 s
+export const RECEIVER_ONLINE_MS = 5 * 60_000;       // the receiver heartbeats every 120 s (older receivers: 30 s)
 const MAX_ACTIVE_PER_USER = 50;
 const STORAGE_MARGIN = 200 * MiB;
 

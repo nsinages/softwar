@@ -94,17 +94,31 @@ PAGE = r"""<!doctype html>
     h.send();
   }
 
+  // Chrome refuses (net::ERR_ACCESS_DENIED) to upload a file from disk that was picked on another
+  // site (the website). Read it into memory here first and upload that copy.
   function upload(id, file) {
     if (!(file instanceof Blob) || !file.name) { tell({ type: 'ns-lan-result', id: id, ok: false, error: 'No file received.' }); return; }
     started = true;
+    say('Reading "' + file.name + '"...');
+    file.arrayBuffer().then(function (buf) {
+      send(id, new File([buf], file.name, { type: file.type || 'application/octet-stream' }));
+    }, function () {
+      say('Upload failed: the browser could not read the file.', 'err');
+      tell({ type: 'ns-lan-result', id: id, ok: false, error: 'The browser could not read "' + file.name + '". Choose the file again and retry.' });
+    });
+  }
+
+  function send(id, file) {
     say('Uploading "' + file.name + '"...');
     bar.style.width = '0';
     var form = new FormData();
     form.append('file', file, file.name);
     xhr = new XMLHttpRequest();
+    var sent = 0, startedAt = Date.now();
     xhr.open('POST', '/api/upload');
     xhr.upload.onprogress = function (e) {
       if (!e.lengthComputable) return;
+      sent = e.loaded;
       bar.style.width = Math.round(e.loaded / e.total * 100) + '%';
       tell({ type: 'ns-lan-progress', id: id, loaded: e.loaded, total: e.total });
     };
@@ -131,8 +145,16 @@ PAGE = r"""<!doctype html>
       else verify(body.saved, file.size, finish);
     };
     xhr.onerror = function () {
-      say('Upload failed: connection to the display was lost.', 'err');
-      tell({ type: 'ns-lan-result', id: id, ok: false, error: 'Connection to the display was lost during the upload.' });
+      // Say where it stopped: at 0% something on this computer blocked it; part way, the network dropped.
+      var pct = file.size ? Math.round(sent / file.size * 100) : 0;
+      var secs = Math.round((Date.now() - startedAt) / 1000);
+      var why = sent === 0
+        ? 'The upload could not start (0% sent after ' + secs + ' s). Check this computer is on the same network as the display; '
+          + 'if it is, antivirus web protection, a VPN / proxy or a browser extension may be blocking it.'
+        : 'Connection to the display was lost at ' + pct + '% (after ' + secs + ' s). The Wi-Fi / network dropped: '
+          + 'move closer to the router, or use the same Wi-Fi as the display, and try again.';
+      say('Upload failed: ' + why, 'err');
+      tell({ type: 'ns-lan-result', id: id, ok: false, error: why });
     };
     xhr.onabort = function () { say('Cancelled.', 'err'); };
     xhr.send(form);
