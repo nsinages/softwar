@@ -31,6 +31,13 @@ import StatusBadge from '../components/StatusBadge';
 
 const STEP = { SELECT: 1, FILE: 2, UPLOADING: 3, RESULT: 4 };
 
+// Upload state key: one entry per (file, display) pair
+const jobKey = (fileIdx, deviceId) => `${fileIdx}::${deviceId}`;
+function parseKey(key) {
+  const i = key.indexOf('::');
+  return { fileIdx: Number(key.slice(0, i)), deviceId: key.slice(i + 2) };
+}
+
 export default function Upload() {
   const location = useLocation();
   const navigate = useNavigate();
@@ -40,7 +47,7 @@ export default function Upload() {
     const pre = location.state?.preselectDeviceId || location.state?.deviceId;
     return pre ? [pre] : [];
   });
-  const [selectedFile, setSelectedFile] = useState(null);
+  const [selectedFiles, setSelectedFiles] = useState([]);
 
   const [piStatuses, setPiStatuses] = useState({});
   const [checkingStatuses, setCheckingStatuses] = useState(false);
@@ -51,7 +58,7 @@ export default function Upload() {
   const [historyKey, setHistoryKey] = useState(0);
   const controllers = useRef({});   // device id -> AbortController (cloud transfers)
   const speeds = useRef({});        // device id -> { t, b, rate }
-  const sentFile = useRef(null);    // the file of the current deployment (for retries)
+  const sentFiles = useRef([]);     // the files of the current deployment (for retries)
   const bridgeWin = useRef(null);   // helper window for same-Wi-Fi uploads from the https site
   const cloud = isCloudMode();
 
@@ -133,7 +140,7 @@ export default function Upload() {
   }
 
   const canProceedToFile = selectedDevices.length > 0;
-  const canUpload = selectedFile && selectedDevices.length > 0 && step !== STEP.UPLOADING;
+  const canUpload = selectedFiles.length > 0 && selectedDevices.length > 0 && step !== STEP.UPLOADING;
 
   function patch(id, u) {
     setUploadStates(prev => ({ ...prev, [id]: { ...prev[id], ...u } }));
@@ -219,7 +226,7 @@ export default function Upload() {
       const r = await runBridge(id, device, file, ac);
       // Only when the display's page never answered (nothing sent) AND its remote secure address
       // works, fall back to the encrypted remote transfer; otherwise show the local result.
-      if (!(r.unreachable && piStatuses[id]?.upload?.remoteReady)) {
+      if (!(r.unreachable && piStatuses[device.id]?.upload?.remoteReady)) {
         delete controllers.current[id];
         return;
       }
@@ -295,37 +302,47 @@ export default function Upload() {
   }
 
   async function handleUpload() {
-    if (!selectedFile || selectedDevices.length === 0 || isUploading) return;
+    if (selectedFiles.length === 0 || selectedDevices.length === 0 || isUploading) return;
     setFileError('');
 
-    // Snapshot targets and file so later UI changes cannot alter a running deployment
+    // Snapshot targets and files so later UI changes cannot alter a running deployment
     const targets = [...selectedDevices];
-    const file = selectedFile;
+    const files = [...selectedFiles];
     const allDevices = getDevices();
     if (!openBridgeFor(targets, allDevices)) return;
 
-    // Cloud: check type, real content (magic bytes) before anything is uploaded
+    // Cloud: check type, real content (magic bytes) of every file before anything is uploaded
     if (targets.some(id => isCloudDevice(allDevices.find(c => c.id === id)))) {
-      const err = await precheckFile(file);
-      if (err) { setFileError(err); closeBridgeWindow(bridgeWin.current); return; }
+      for (const f of files) {
+        const err = await precheckFile(f);
+        if (err) {
+          setFileError(files.length > 1 ? `"${f.name}": ${err}` : err);
+          closeBridgeWindow(bridgeWin.current);
+          return;
+        }
+      }
     }
 
-    sentFile.current = file;
+    sentFiles.current = files;
+    cancelledAll.current = false;
     setStep(STEP.UPLOADING);
     const initial = {};
-    targets.forEach(id => { initial[id] = { progress: 0, status: 'pending' }; });
+    files.forEach((_, fi) => targets.forEach(id => { initial[jobKey(fi, id)] = { progress: 0, status: 'pending' }; }));
     setUploadStates(initial);
 
-    // One display at a time, so each upload gets the full connection
-    for (const id of targets) {
-      if (cancelledAll.current) break;
-      const device = allDevices.find(c => c.id === id);
-      if (!device) {
-        patch(id, { status: 'failed', error: 'Device no longer exists' });
-        continue;
+    // One file and one display at a time, so each upload gets the full connection
+    outer: for (let fi = 0; fi < files.length; fi++) {
+      for (const id of targets) {
+        if (cancelledAll.current) break outer;
+        const key = jobKey(fi, id);
+        const device = allDevices.find(c => c.id === id);
+        if (!device) {
+          patch(key, { status: 'failed', error: 'Device no longer exists' });
+          continue;
+        }
+        if (isCloudDevice(device)) await runRelay(key, device, files[fi]);
+        else await runLan(key, device, files[fi]);
       }
-      if (isCloudDevice(device)) await runRelay(id, device, file);
-      else await runLan(id, device, file);
     }
     cancelledAll.current = false;
     closeBridgeWindow(bridgeWin.current);
@@ -334,8 +351,8 @@ export default function Upload() {
 
   const cancelledAll = useRef(false);
 
-  function cancelOne(id) {
-    controllers.current[id]?.abort();
+  function cancelOne(key) {
+    controllers.current[key]?.abort();
   }
 
   function cancelAll() {
@@ -347,27 +364,28 @@ export default function Upload() {
     ])));
   }
 
-  async function retryOne(id) {
-    const device = getDevices().find(c => c.id === id);
-    const state = uploadStates[id] || {};
-    const file = sentFile.current || selectedFile;
+  async function retryOne(key) {
+    const { fileIdx, deviceId } = parseKey(key);
+    const device = getDevices().find(c => c.id === deviceId);
+    const state = uploadStates[key] || {};
+    const file = sentFiles.current[fileIdx];
     if (!device || !file) return;
     if (isCloudDevice(device)) {
-      if (bridgeEligible(device) && !openBridgeFor([id], [device])) return;
+      if (bridgeEligible(device) && !openBridgeFor([deviceId], [device])) return;
       // A failed transfer is resumed where the display stopped (same file, checked by SHA-256);
       // a cancelled one is sent again as a new transfer.
-      await runRelay(id, device, file, state.status === 'failed' ? state.transferId : null);
+      await runRelay(key, device, file, state.status === 'failed' ? state.transferId : null);
       closeBridgeWindow(bridgeWin.current);
     } else {
-      await runLan(id, device, file);
+      await runLan(key, device, file);
     }
   }
 
   function handleReset() {
-    setSelectedFile(null);
+    setSelectedFiles([]);
     setUploadStates({});
     setFileError('');
-    sentFile.current = null;
+    sentFiles.current = [];
     setStep(STEP.SELECT);
   }
 
@@ -577,17 +595,17 @@ export default function Upload() {
                 borderBottom: '1px solid var(--border-subtle)',
               }}
             >
-              <StepBadge n={2} active={canProceedToFile && !selectedFile} done={!!selectedFile} />
+              <StepBadge n={2} active={canProceedToFile && selectedFiles.length === 0} done={selectedFiles.length > 0} />
               <div>
                 <h2 style={{ fontSize: 'var(--text-md)', fontWeight: 'var(--weight-semibold)', color: 'var(--text-primary)' }}>
-                  Select Media File
+                  Select Media Files
                 </h2>
                 <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
-                  Choose the high-resolution image or video to display
+                  Choose one or more images or videos to display (up to 20 at once)
                 </p>
               </div>
             </div>
-            <UploadPanel selectedFile={selectedFile} onFileSelect={setSelectedFile} disabled={isUploading} />
+            <UploadPanel files={selectedFiles} onFilesChange={setSelectedFiles} disabled={isUploading} />
           </div>
 
           {/* Step 3: Sequential Upload Execution */}
@@ -615,7 +633,7 @@ export default function Upload() {
                     Deploy &amp; Display
                   </h2>
                   <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
-                    Send file to all selected devices in sequence
+                    Send each file to all selected devices in sequence
                   </p>
                 </div>
               </div>
@@ -628,11 +646,7 @@ export default function Upload() {
                     <button type="button" className="btn btn-ghost btn-sm" onClick={cancelAll}><X size={12} /> Cancel all</button>
                   </div>
 
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
-                    {selectedDevices.map(id => (
-                      <TargetRow key={id} id={id} state={uploadStates[id]} onCancel={() => cancelOne(id)} />
-                    ))}
-                  </div>
+                  <JobList files={sentFiles.current} deviceIds={selectedDevices} states={uploadStates} onCancel={cancelOne} />
                 </div>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
@@ -643,7 +657,9 @@ export default function Upload() {
                     style={{ width: '100%', justifyContent: 'center' }}
                   >
                     <UploadCloud size={18} />
-                    <span>Upload to {selectedDevices.length} Device{selectedDevices.length !== 1 ? 's' : ''}</span>
+                    <span>
+                      Upload {selectedFiles.length > 1 ? `${selectedFiles.length} Files ` : ''}to {selectedDevices.length} Device{selectedDevices.length !== 1 ? 's' : ''}
+                    </span>
                   </button>
                   {fileError && (
                     <div className="alert alert-danger" role="alert" style={{ fontSize: 'var(--text-xs)' }}>
@@ -700,16 +716,14 @@ export default function Upload() {
                   </h2>
                   <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>
                     {overallSuccess
-                      ? 'Every display confirmed it saved the file. It joins the playlist automatically.'
+                      ? `Every display confirmed it saved ${sentFiles.current.length > 1 ? 'all files. They join' : 'the file. It joins'} the playlist automatically.`
                       : 'Review individual display results below.'}
                   </p>
                 </div>
               </div>
 
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)', marginBottom: 'var(--space-5)' }}>
-                {selectedDevices.map(id => (
-                  <TargetRow key={id} id={id} state={uploadStates[id]} onCancel={() => cancelOne(id)} onRetry={() => retryOne(id)} />
-                ))}
+              <div style={{ marginBottom: 'var(--space-5)' }}>
+                <JobList files={sentFiles.current} deviceIds={selectedDevices} states={uploadStates} onCancel={cancelOne} onRetry={retryOne} />
               </div>
 
               <div style={{ display: 'flex', gap: 'var(--space-3)' }}>
@@ -748,11 +762,11 @@ export default function Upload() {
                   <span style={{ color: 'var(--text-muted)' }}>Target Displays:</span>
                   <strong style={{ color: 'var(--text-primary)' }}>{selectedDevices.length}</strong>
                 </div>
-                {selectedFile && (
+                {selectedFiles.length > 0 && (
                   <>
                     <div className="divider" style={{ margin: '4px 0' }} />
                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 'var(--text-xs)' }}>
-                      <span style={{ color: 'var(--text-muted)' }}>File Name:</span>
+                      <span style={{ color: 'var(--text-muted)' }}>{selectedFiles.length === 1 ? 'File Name:' : 'Files:'}</span>
                       <span
                         style={{
                           fontWeight: 'var(--weight-medium)',
@@ -762,15 +776,15 @@ export default function Upload() {
                           textOverflow: 'ellipsis',
                           whiteSpace: 'nowrap',
                         }}
-                        title={selectedFile.name}
+                        title={selectedFiles.map(f => f.name).join('\n')}
                       >
-                        {selectedFile.name}
+                        {selectedFiles.length === 1 ? selectedFiles[0].name : selectedFiles.length}
                       </span>
                     </div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 'var(--text-xs)' }}>
-                      <span style={{ color: 'var(--text-muted)' }}>File Size:</span>
+                      <span style={{ color: 'var(--text-muted)' }}>{selectedFiles.length === 1 ? 'File Size:' : 'Total Size:'}</span>
                       <span style={{ fontWeight: 'var(--weight-medium)', color: 'var(--text-primary)' }}>
-                        {(selectedFile.size / (1024 * 1024)).toFixed(2)} MB
+                        {(selectedFiles.reduce((t, f) => t + f.size, 0) / (1024 * 1024)).toFixed(2)} MB
                       </span>
                     </div>
                   </>
@@ -779,7 +793,7 @@ export default function Upload() {
             </div>
           )}
 
-          {cloud && <RecentTransfers file={selectedFile} refreshKey={historyKey} />}
+          {cloud && <RecentTransfers files={selectedFiles} refreshKey={historyKey} />}
 
           {/* Workflow Guide */}
           <div className="card">
@@ -800,8 +814,8 @@ export default function Upload() {
               {[
                 'Search or filter target display units',
                 'Select specific displays or choose "Select All"',
-                'Choose your image or video media file',
-                'Click Upload to start the transfer (one display at a time)',
+                'Choose one or more images or videos (up to 20 at once)',
+                'Click Upload to start the transfer (one file and one display at a time)',
                 'Each display adds the file to its playlist once it has saved it',
               ].map((text, idx) => (
                 <div key={idx} style={{ display: 'flex', gap: '10px', alignItems: 'flex-start' }}>
@@ -876,6 +890,43 @@ export default function Upload() {
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+// Results grouped by file; a single file shows the plain per-display list
+function JobList({ files, deviceIds, states, onCancel, onRetry }) {
+  const rows = fi => deviceIds.map(id => {
+    const key = jobKey(fi, id);
+    return (
+      <TargetRow
+        key={key}
+        id={id}
+        state={states[key]}
+        onCancel={() => onCancel(key)}
+        onRetry={onRetry && (() => onRetry(key))}
+      />
+    );
+  });
+  if (files.length <= 1) {
+    return <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>{rows(0)}</div>;
+  }
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)', maxHeight: 520, overflowY: 'auto' }}>
+      {files.map((f, fi) => {
+        const done = deviceIds.filter(id => states[jobKey(fi, id)]?.status === 'success').length;
+        return (
+          <div key={fi} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 'var(--text-xs)' }}>
+              <span style={{ fontWeight: 'var(--weight-semibold)', color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={f.name}>
+                {fi + 1}. {f.name}
+              </span>
+              <span style={{ color: 'var(--text-muted)', flexShrink: 0 }}>{done}/{deviceIds.length} done</span>
+            </div>
+            {rows(fi)}
+          </div>
+        );
+      })}
     </div>
   );
 }

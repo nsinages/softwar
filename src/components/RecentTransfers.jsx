@@ -19,7 +19,7 @@ const BADGE = {
   expired: ['badge-neutral', 'Expired'],
 };
 
-export default function RecentTransfers({ file, refreshKey }) {
+export default function RecentTransfers({ files = [], refreshKey }) {
   const [items, setItems] = useState([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(null);
@@ -53,7 +53,9 @@ export default function RecentTransfers({ file, refreshKey }) {
   async function retry(t) {
     setBusy(t.id);
     setNotice('');
-    const r = await retryTransferWithFile(t.id, file && file.size === t.size ? file : null, { waitMs: 0 });
+    const file = files.find((f) => f.size === t.size && f.name === t.filename)
+      || files.find((f) => f.size === t.size) || null;
+    const r = await retryTransferWithFile(t.id, file, { waitMs: 0 });
     setBusy(null);
     if (r.needsFile) setNotice(`To retry "${t.filename}", select the same file in step 2, then press Retry again.`);
     else if (!r.ok && r.phase === 'failed') setNotice(r.error || 'Retry failed.');
