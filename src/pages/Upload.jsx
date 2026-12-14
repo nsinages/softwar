@@ -23,6 +23,7 @@ import { sendFileDirect, retryTransferWithFile, precheckFile, checkUploadReadine
 import { findLanRoute, uploadLan } from '../api/lanUpload';
 import { bridgeEligible, openBridgeWindow, closeBridgeWindow, uploadViaBridge } from '../api/lanBridge';
 import { IMAGE_EXTS, VIDEO_EXTS } from '../../shared/mediaTypes';
+import { fitImageForDisplay } from '../utils/fitImageForDisplay';
 import UploadPanel from '../components/UploadPanel';
 import TransferStatus from '../components/TransferStatus';
 import { isActive } from '../utils/transferFormat';
@@ -307,7 +308,7 @@ export default function Upload() {
 
     // Snapshot targets and files so later UI changes cannot alter a running deployment
     const targets = [...selectedDevices];
-    const files = [...selectedFiles];
+    let files = [...selectedFiles];
     const allDevices = getDevices();
     if (!openBridgeFor(targets, allDevices)) return;
 
@@ -322,6 +323,11 @@ export default function Upload() {
         }
       }
     }
+
+    // Pictures larger than the display can draw (Pi GPU limit: 2048 px) show as a black
+    // screen, so they are scaled down to 1920 px first. Others are sent unchanged.
+    files = await Promise.all(files.map(f => fitImageForDisplay(f)));
+    if (files.some((f, i) => f !== selectedFiles[i])) setSelectedFiles(files);
 
     sentFiles.current = files;
     cancelledAll.current = false;
