@@ -1,0 +1,44 @@
+{
+  "name": "n-signagev2",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "dev:lan": "vite --mode lan",
+    "build": "vite build",
+    "start": "node server/index.js",
+    "lint": "oxlint src server discovery api shared tests scripts",
+    "preview": "vite preview",
+    "discovery": "node discovery/server.js",
+    "test": "node --test --test-concurrency=1 \"tests/*.test.mjs\"",
+    "admin": "node scripts/nsignage-admin.mjs",
+    "test:supabase": "node scripts/run-supabase-tests.mjs",
+    "db:setup": "node scripts/supabase-setup.mjs",
+    "db:migrate-redis": "node scripts/migrate-redis-to-supabase.mjs",
+    "dev:cloud": "node scripts/cloud-dev-server.mjs",
+    "db:verify": "node scripts/db-verify.mjs",
+    "upload:keygen": "node scripts/upload-keygen.mjs"
+  },
+  "dependencies": {
+    "axios": "^1.21.0",
+    "lucide-react": "^1.52.0",
+    "postgres": "3.4.9",
+    "react-router-dom": "^7.18.2"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.5.10",
+    "@electric-sql/pglite-socket": "0.2.13",
+    "@types/react": "^19.2.18",
+    "@types/react-dom": "^19.2.4",
+    "@upstash/redis": "^1.41.0",
+    "@vitejs/plugin-react": "^6.0.5",
+    "oxlint": "^1.90.0",
+    "react": "^19.2.8",
+    "react-dom": "^19.2.8",
+    "vite": "^8.2.1"
+  },
+  "engines": {
+    "node": ">=20.19"
+  }
+}

@@ -1,0 +1,93 @@
+#!/bin/sh
+# Make the Pi's desktop invisible so boot goes: splash animation -> logo -> media.
+#   - no rainbow square at power-on, no boot text (removes plymouth.debug, keeps quiet/splash)
+#   - no mouse pointer (transparent cursor theme for the desktop session)
+#   - desktop picture = the splash logo frame (n-signage-splash saves it), no icons, taskbar hidden
+# Usage: sudo n-signage-kiosk-desktop        (safe to run again)
+set -eu
+
+USER_NAME=$(getent passwd 1000 | cut -d: -f1)
+USER_HOME=$(getent passwd 1000 | cut -d: -f6)
+[ -n "$USER_NAME" ] || { echo "no desktop user with uid 1000" >&2; exit 1; }
+as_user() { runuser -u "$USER_NAME" -- "$@"; }
+
+# 1. Boot command line: drop the debug flag; quiet splash, no boot messages, no blinking cursor, no Pi logo.
+CMDLINE=/boot/firmware/cmdline.txt
+line=$(tr -s ' \n' ' ' < "$CMDLINE" | sed 's/ *$//')
+new=$(echo " $line " | sed 's/ plymouth\.debug / /g')
+for w in quiet splash loglevel=3 systemd.show_status=false rd.udev.log_level=3 vt.global_cursor_default=0 logo.nologo; do
+    case "$new" in *" $w "*) ;; *) new="$new $w " ;; esac
+done
+new=$(echo "$new" | tr -s ' ' | sed 's/^ //; s/ $//')
+if [ "$new" != "$line" ]; then
+    printf '%s\n' "$new" > "$CMDLINE"
+    echo "cmdline.txt updated"
+fi
+
+# Firmware rainbow square at power-on.
+CONFIG=/boot/firmware/config.txt
+if ! grep -q '^disable_splash=1' "$CONFIG"; then
+    sed -i '/^disable_splash=/d' "$CONFIG"
+    printf '\n# N-Signage: no rainbow square at power-on\ndisable_splash=1\n' >> "$CONFIG"
+    echo "config.txt: rainbow splash disabled"
+fi
+
+# 2. Transparent mouse pointer for the desktop session (labwc reads XCURSOR_THEME).
+THEME_DIR="$USER_HOME/.local/share/icons/nsignage-hidden"
+as_user mkdir -p "$THEME_DIR/cursors"
+as_user python3 - "$THEME_DIR/cursors/default" <<'PY'
+import struct, sys
+size = 24                                   # one fully transparent 24x24 image
+image = struct.pack('<9I', 36, 0xfffd0002, size, 1, size, size, 0, 0, 0) + b'\0' * (4 * size * size)
+header = struct.pack('<4sIII', b'Xcur', 16, 0x10000, 1)
+toc = struct.pack('<III', 0xfffd0002, size, 16 + 12)
+open(sys.argv[1], 'wb').write(header + toc + image)
+PY
+for name in left_ptr arrow top_left_arrow pointer hand1 hand2 pointing_hand text xterm ibeam \
+    wait watch progress left_ptr_watch half-busy crosshair cross tcross move fleur all-scroll grab \
+    grabbing closedhand openhand dnd-move dnd-copy dnd-link dnd-none copy alias no-drop not-allowed \
+    help question_arrow context-menu cell vertical-text col-resize row-resize ew-resize ns-resize \
+    nesw-resize nwse-resize n-resize s-resize e-resize w-resize ne-resize nw-resize se-resize sw-resize \
+    sb_h_double_arrow sb_v_double_arrow h_double_arrow v_double_arrow size_hor size_ver size_bdiag \
+    size_fdiag top_side bottom_side left_side right_side top_left_corner top_right_corner \
+    bottom_left_corner bottom_right_corner zoom-in zoom-out pirate X_cursor; do
+    as_user ln -sfn default "$THEME_DIR/cursors/$name"
+done
+printf '[Icon Theme]\nName=nsignage-hidden\nComment=Invisible pointer for signage\n' | as_user tee "$THEME_DIR/index.theme" >/dev/null
+
+ENV_FILE="$USER_HOME/.config/labwc/environment"
+as_user mkdir -p "$USER_HOME/.config/labwc"
+as_user touch "$ENV_FILE"
+sed -i '/^XCURSOR_THEME=/d; /^XCURSOR_SIZE=/d' "$ENV_FILE"
+printf 'XCURSOR_THEME=nsignage-hidden\nXCURSOR_SIZE=24\n' >> "$ENV_FILE"
+
+# 3. Desktop = the splash's logo frame (black if the splash is not installed), no icons
+#    (Raspberry Pi OS desktop = pcmanfm). Shown between the boot animation and the first video.
+HOLD_IMAGE=/usr/share/n-signage/splash-hold.png
+for profile_dir in /etc/xdg/pcmanfm/*/; do
+    [ -d "$profile_dir" ] || continue
+    profile=$(basename "$profile_dir")
+    dir="$USER_HOME/.config/pcmanfm/$profile"
+    as_user mkdir -p "$dir"
+    for n in 0 1 2; do
+        as_user tee "$dir/desktop-items-$n.conf" >/dev/null <<CONF
+[*]
+wallpaper_mode=fit
+wallpaper=$HOLD_IMAGE
+desktop_bg=#000000
+desktop_fg=#000000
+desktop_shadow=#000000
+show_wm_menu=0
+show_documents=0
+show_trash=0
+show_mounts=0
+CONF
+    done
+done
+
+# 4. Taskbar: no icons or pop-ups, and hidden unless the pointer touches the edge.
+as_user mkdir -p "$USER_HOME/.config/wf-panel-pi"
+printf '[panel]\nautohide=true\nwidgets_left=\nwidgets_right=\nlaunchers=\n' \
+    | as_user tee "$USER_HOME/.config/wf-panel-pi/wf-panel-pi.ini" >/dev/null
+
+echo "Desktop hidden. Reboot to see it: sudo reboot"

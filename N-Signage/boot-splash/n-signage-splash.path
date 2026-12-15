@@ -1,0 +1,8 @@
+[Unit]
+Description=Rebuild the N-Signage boot animation when the TV position changes
+
+[Path]
+PathChanged=/home/ns/n-signage/data/display.json
+
+[Install]
+WantedBy=multi-user.target

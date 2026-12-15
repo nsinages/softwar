@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>N-Signage WebRTC Phase 0</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  body { font: 15px/1.45 system-ui, sans-serif; max-width: 920px; margin: 24px auto; padding: 0 16px; color: #1d2330; }
+  h1 { font-size: 22px; margin-bottom: 4px; }
+  .note { color: #5b6475; margin-top: 0; }
+  fieldset { border: 1px solid #d5dae3; border-radius: 8px; margin: 16px 0; padding: 12px 16px; }
+  legend { font-weight: 600; padding: 0 6px; }
+  label { display: inline-block; margin: 4px 18px 4px 0; }
+  textarea { width: 100%; box-sizing: border-box; font: 12px/1.35 ui-monospace, Consolas, monospace; }
+  button { font: inherit; padding: 6px 14px; margin: 6px 8px 0 0; border-radius: 6px; border: 1px solid #8a93a5; background: #f4f6fa; cursor: pointer; }
+  button:disabled { opacity: .45; cursor: default; }
+  button.primary { background: #1f5fd1; color: #fff; border-color: #1f5fd1; }
+  #status { font-weight: 600; }
+  .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 8px; }
+  .grid div { background: #f4f6fa; border-radius: 6px; padding: 8px 10px; }
+  .grid b { display: block; font-size: 20px; }
+  #log { height: 180px; overflow: auto; background: #10151f; color: #cfd6e4; padding: 8px; border-radius: 6px; white-space: pre-wrap; font: 12px/1.35 ui-monospace, Consolas, monospace; }
+  .ok { color: #157a3c; } .bad { color: #b3261e; }
+</style>
+</head>
+<body>
+<h1>N-Signage WebRTC Phase 0 test</h1>
+<p class="note">Test only. Sends random data, encrypted with a throwaway key made in this tab, to the
+<code>phase0 receive</code> program on the Pi. No N-Signage account, key or service is involved.</p>
+
+<fieldset>
+  <legend>1. Settings</legend>
+  <label>Test size (MB) <input id="sizeMB" type="number" min="50" max="2000" step="50" value="500"></label>
+  <label>Frame size
+    <select id="frameSize">
+      <option value="65536" selected>65,536 bytes (contract)</option>
+      <option value="16384">16,384 bytes</option>
+    </select>
+  </label><br>
+  <label><input id="stun" type="checkbox" checked> Use STUN (Google + Cloudflare). Untick for the same-LAN mDNS test.</label><br>
+  <label><input id="prefetch" type="checkbox"> Prepare the next chunk while waiting (production sends one chunk at a time; leave off for the main test)</label><br>
+  <button id="btnOffer" class="primary">Create offer</button>
+</fieldset>
+
+<fieldset>
+  <legend>2. Offer → paste into the Pi terminal, then press Enter on an empty line</legend>
+  <textarea id="offer" rows="6" readonly placeholder="Click “Create offer”"></textarea>
+  <button id="btnCopy" disabled>Copy offer</button>
+</fieldset>
+
+<fieldset>
+  <legend>3. Answer ← paste all lines the Pi printed</legend>
+  <textarea id="answer" rows="6" placeholder="NS0:…"></textarea>
+  <button id="btnConnect" class="primary" disabled>Connect</button>
+  <span id="status"></span>
+</fieldset>
+
+<fieldset>
+  <legend>4. Transfer</legend>
+  <button id="btnRun" class="primary" disabled>Start transfer</button>
+  <button id="btnStop" disabled>Stop</button>
+  <div class="grid">
+    <div>Sent<b id="mSent">–</b></div>
+    <div>Now<b id="mNow">–</b></div>
+    <div>Average<b id="mAvg">–</b></div>
+    <div>Elapsed<b id="mTime">–</b></div>
+  </div>
+  <p class="note">The Pi's numbers are the official measurement. This page counts bytes handed to the browser.</p>
+</fieldset>
+
+<fieldset>
+  <legend>5. Result (copy this into your report)</legend>
+  <textarea id="result" rows="12" readonly></textarea>
+</fieldset>
+
+<div id="log"></div>
+<script type="module" src="spike.js"></script>
+</body>
+</html>

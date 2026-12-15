@@ -1,0 +1,39 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+node_modules
+dist
+dist-ssr
+*.local
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# Database migration snapshots (contain password / device-secret hashes) and local env files
+.migration/
+.env
+.env.*
+!.env.example
+
+# local cloud-mode build (npm run dev:cloud)
+.cloud-dist/
+
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+
