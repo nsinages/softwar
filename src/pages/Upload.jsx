@@ -18,10 +18,12 @@ import {
 } from 'lucide-react';
 import { getDevices } from '../data/store';
 import { getPiStatus, uploadMedia } from '../api/piApi';
-import { isCloudDevice, isCloudMode } from '../api/cloudApi';
-import { sendFileDirect, retryTransferWithFile, precheckFile, checkUploadReadiness } from '../api/transferApi';
+import { isCloudDevice, isCloudMode, getP2PConfig } from '../api/cloudApi';
+import { sendFileDirect, retryTransferWithFile, precheckFile } from '../api/transferApi';
 import { findLanRoute, uploadLan } from '../api/lanUpload';
 import { bridgeEligible, openBridgeWindow, closeBridgeWindow, uploadViaBridge } from '../api/lanBridge';
+import { p2pAvailable, p2pUnavailableReason, sendFileP2P, closeAllP2P, P2P_TEXT, checkUploadRoute, remoteMethod } from '../api/p2pUpload';
+import { armRemoteUpload } from '../api/webrtcApi';
 import { IMAGE_EXTS, VIDEO_EXTS } from '../../shared/mediaTypes';
 import { fitImageForDisplay } from '../utils/fitImageForDisplay';
 import UploadPanel from '../components/UploadPanel';
@@ -61,7 +63,11 @@ export default function Upload() {
   const speeds = useRef({});        // device id -> { t, b, rate }
   const sentFiles = useRef([]);     // the files of the current deployment (for retries)
   const bridgeWin = useRef(null);   // helper window for same-Wi-Fi uploads from the https site
+  const lanUnreachable = useRef(new Set()); // displays whose same-Wi-Fi helper never answered in this deployment
   const cloud = isCloudMode();
+
+  // Remote (WebRTC) connections are per deployment: none may stay open after leaving the page
+  useEffect(() => () => closeAllP2P(), []);
 
   const devicesList = useMemo(() => {
     let list = getDevices();
@@ -87,17 +93,13 @@ export default function Upload() {
     });
     setPiStatuses(loadingStates);
 
-    // Cloud displays: also the direct-upload readiness (receiver, tunnel), checked from this browser
-    // A display that answers directly on this Wi-Fi is uploaded to over the LAN (runRelay →
-    // findLanRoute), so its readiness must not depend on the remote tunnel address.
-    const uploadReadiness = async c => {
-      if (await findLanRoute(c).catch(() => null)) return { ready: true, lan: true };
-      const remote = await checkUploadReadiness(c.piDeviceId).catch(() => null);
-      // https site + display on a private IP: sent over this Wi-Fi through the display's own
-      // helper page (lanBridge). The remote address only matters as a fallback.
-      if (bridgeEligible(c)) return { ready: true, lan: true, bridge: true, remoteReady: Boolean(remote?.ready) };
-      return remote;
-    };
+    // Cloud displays: also how files can reach them from this browser. Same Wi-Fi first; otherwise
+    // WebRTC from any network (REV5 display software). Online status itself is the Pi's cloud
+    // heartbeat (getPiStatus), never this check.
+    const uploadReadiness = c => checkUploadRoute(c);
+    // Displays that can take remote uploads get their WebRTC service ready while the customer picks files
+    const remoteCapable = list.filter(c => isCloudDevice(c) && p2pAvailable(c)).map(c => c.piDeviceId);
+    if (remoteCapable.length) armRemoteUpload(remoteCapable);
     const promises = list.map(async c => {
       const [res, upload] = await Promise.all([
         getPiStatus(c),
@@ -220,14 +222,24 @@ export default function Upload() {
     const ac = new AbortController();
     controllers.current[id] = ac;
     speeds.current[id] = null;
+    // Remote upload over WebRTC (display on another network). Only with the website flag on AND the
+    // display's own WebRTC service reporting ready; otherwise everything below behaves as before.
+    const remoteP2P = !transferId && p2pAvailable(device);
     // Development only (VITE_LAN_DIRECT_UPLOAD): the customer's own Pi on this network gets the
     // file straight from the browser. Not reachable / identity mismatch → normal cloud transfer.
-    if (!transferId && bridgeEligible(device)) {
+    if (!transferId && bridgeEligible(device) && !(remoteP2P && lanUnreachable.current.has(device.id))) {
       patch(id, { status: 'checking', progress: 0, error: undefined, lan: true, relay: false });
       const r = await runBridge(id, device, file, ac);
-      // Only when the display's page never answered (nothing sent) AND its remote secure address
-      // works, fall back to the encrypted remote transfer; otherwise show the local result.
-      if (!(r.unreachable && piStatuses[device.id]?.upload?.remoteReady)) {
+      // Only when the display's page never answered (nothing sent) go remote: WebRTC when the display
+      // supports it, else its remote secure address if that works; otherwise show the local result.
+      // Once bytes were sent locally, a failure is never retried through another transport.
+      if (r.unreachable && remoteP2P && !ac.signal.aborted) {
+        lanUnreachable.current.add(device.id); // the next files of this deployment go remote at once
+      } else if (!(r.unreachable && piStatuses[device.id]?.upload?.remoteReady)) {
+        // Remote uploads enabled on the website, but this display cannot take one (older display software, offline)
+        if (r.unreachable && !ac.signal.aborted && getP2PConfig().enabled) {
+          patch(id, { status: 'failed', error: P2P_TEXT[p2pUnavailableReason(device)] || P2P_TEXT['p2p-unsupported'] });
+        }
         delete controllers.current[id];
         return;
       }
@@ -245,6 +257,20 @@ export default function Upload() {
         patch(id, { status: 'cancelled', error: 'Cancelled. Nothing was sent.' });
         return;
       }
+    }
+    const method = remoteMethod({ p2pEnabled: getP2PConfig().enabled, p2pReady: remoteP2P, resume: Boolean(transferId) });
+    if (method === 'p2p') {
+      patch(id, { status: 'checking', progress: 0, error: undefined, relay: true, lan: false });
+      const r = await sendFileP2P(device, file, { signal: ac.signal, onUpdate: u => onRelayUpdate(id, u) });
+      delete controllers.current[id];
+      settleRelay(id, r);
+      return;
+    }
+    if (method === 'none') {
+      // Remote uploads are on, but this display cannot take one: say why (never the old receiver's message)
+      delete controllers.current[id];
+      patch(id, { status: 'failed', relay: false, lan: false, error: P2P_TEXT[p2pUnavailableReason(device)] || P2P_TEXT['p2p-unsupported'] });
+      return;
     }
     patch(id, { status: 'checking', progress: 0, error: undefined, relay: true, lan: false });
     const opts = { signal: ac.signal, onUpdate: u => onRelayUpdate(id, u) };
@@ -330,6 +356,7 @@ export default function Upload() {
     if (files.some((f, i) => f !== selectedFiles[i])) setSelectedFiles(files);
 
     sentFiles.current = files;
+    lanUnreachable.current = new Set();
     cancelledAll.current = false;
     setStep(STEP.UPLOADING);
     const initial = {};
@@ -352,6 +379,7 @@ export default function Upload() {
     }
     cancelledAll.current = false;
     closeBridgeWindow(bridgeWin.current);
+    closeAllP2P();
     setStep(STEP.RESULT);
   }
 
@@ -567,7 +595,9 @@ export default function Upload() {
                             {statusObj.upload && (
                               <div style={{ fontSize: '11px', marginTop: 2, color: statusObj.upload.ready ? 'var(--success)' : 'var(--warning)' }}>
                                 {statusObj.upload.ready
-                                  ? (statusObj.upload.bridge ? 'Ready: upload when this device is on the same Wi-Fi as the display'
+                                  ? (statusObj.upload.bridge && statusObj.upload.p2p ? 'Ready: direct upload on the same Wi-Fi or from any network'
+                                    : statusObj.upload.bridge ? 'Ready: upload when this device is on the same Wi-Fi as the display'
+                                    : statusObj.upload.p2p ? 'Ready: direct upload from any network'
                                     : statusObj.upload.lan ? 'Ready: direct upload on this Wi-Fi' : 'Secure upload ready')
                                   : statusObj.upload.message}
                               </div>

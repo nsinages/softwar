@@ -1,0 +1,306 @@
+// =============================================
+// N Signage — "ns-upload/1" sender over an open RTCDataChannel (browser side)
+//
+// Transport-agnostic on purpose: it only needs an object shaped like RTCDataChannel
+// (send, readyState, bufferedAmount, bufferedAmountLowThreshold, binaryType,
+// addEventListener 'message' | 'close' | 'bufferedamountlow'), so the same code runs in the
+// browser and in the Node tests against a simulated Pi (tests/helpers/rtcPiSimulator.js).
+//
+// What it guarantees:
+//   - the Pi is authenticated before any file byte is sent (HELLO: device id, session id and
+//     the session proof from the website's authenticated signaling);
+//   - files are read in READ_SLICE pieces (Blob.slice), never whole, and sent as binary DATA
+//     frames ≤ the negotiated frame size, with per-transfer sequence numbers;
+//   - backpressure on two levels: the DataChannel buffer (bufferedAmount / bufferedamountlow)
+//     and an application window of unacknowledged bytes (the Pi's 'ack' messages);
+//   - success ONLY after the Pi's 'result' says it saved the file AND its SHA-256 and size equal
+//     what this browser computed;
+//   - one transfer at a time per channel; cancel, timeouts and a lost channel end it cleanly.
+// =============================================
+import {
+  RTC_PROTOCOL, MAX_FRAME, BUFFER_HIGH, BUFFER_LOW, DEFAULT_WINDOW, MAX_WINDOW, READ_SLICE, HELLO_TIMEOUT,
+  ACCEPT_TIMEOUT, ACK_STALL_TIMEOUT, RESULT_TIMEOUT, PING_INTERVAL, MAX_MISSED_PONGS, FrameError,
+  encodeCtrl, encodeData, decodeFrame, dataBytesPerFrame, negotiateFrame, checkPiHello,
+} from './rtcFrames.js';
+
+const SAVED_NAME_RX = /^[A-Za-z0-9][A-Za-z0-9._ ()-]{0,219}$/;
+const MIN_WINDOW = 64 * 1024;
+
+/** Error with a machine reason; `started` = file bytes had already been sent. */
+export class RtcTransferError extends Error {
+  constructor(reason, message, { started = false } = {}) {
+    super(message || reason);
+    this.name = 'RtcTransferError';
+    this.reason = reason;
+    this.started = started;
+  }
+}
+
+const DEFAULT_TIMEOUTS = {
+  hello: HELLO_TIMEOUT, accept: ACCEPT_TIMEOUT, ackStall: ACK_STALL_TIMEOUT, result: RESULT_TIMEOUT,
+  ping: PING_INTERVAL, cancelGrace: 3000,
+};
+
+export class RtcUploadChannel {
+  /**
+   * @param {RTCDataChannel-like} dc  an OPEN, reliable, ordered channel
+   * @param {{ timeouts?: object, maxFrame?: number, client?: string }} [opts]
+   */
+  constructor(dc, opts = {}) {
+    this.dc = dc;
+    this.timeouts = { ...DEFAULT_TIMEOUTS, ...(opts.timeouts || {}) };
+    this.localMaxFrame = opts.maxFrame || MAX_FRAME;
+    this.client = opts.client || 'web';
+    this.maxFrame = this.localMaxFrame;
+    this.hello = null;
+    this.closed = false;
+    this.closeReason = null;
+    this.active = null;          // the running transfer
+    this.nextXfer = 0;
+    this.waiters = new Set();
+    this.missedPongs = 0;
+    this.pingN = 0;
+    this.helloMsg = null;
+
+    try { dc.binaryType = 'arraybuffer'; } catch { /* mock */ }
+    try { dc.bufferedAmountLowThreshold = BUFFER_LOW; } catch { /* mock */ }
+    this._onMessage = (e) => this._receive(e.data);
+    this._onClose = () => this._lost('connection-lost', 'The direct connection to the display closed.');
+    this._onLow = () => this._wake();
+    dc.addEventListener('message', this._onMessage);
+    dc.addEventListener('close', this._onClose);
+    dc.addEventListener('error', this._onClose);
+    dc.addEventListener('bufferedamountlow', this._onLow);
+    this.pinger = setInterval(() => this._ping(), this.timeouts.ping);
+    this.pinger?.unref?.(); // Node (tests): never keeps the process alive; browsers return a number
+  }
+
+  // ---- connection-level -------------------------------------------------------------
+
+  /**
+   * Send our HELLO and wait for the Pi's. Verifies device id, session id and session proof.
+   * @returns {Promise<object>} the Pi's hello
+   */
+  async handshake({ deviceId, sessionId, proofHash, sha256Hex }) {
+    this._send(encodeCtrl({ t: 'hello', proto: RTC_PROTOCOL, sessionId, client: this.client, maxFrame: this.localMaxFrame }));
+    await this._waitFor(() => this.helloMsg, this.timeouts.hello, 'hello-timeout', 'The display did not identify itself in time.');
+    const check = await checkPiHello(this.helloMsg, { deviceId, sessionId, proofHash, sha256Hex });
+    if (!check.ok) {
+      this._fatal(check.reason === 'wrong-device' ? 'session-mismatch' : check.reason, check.message);
+      throw new RtcTransferError(check.reason, check.message);
+    }
+    this.hello = check.hello;
+    this.maxFrame = negotiateFrame(this.localMaxFrame, this.hello.maxFrame);
+    return this.hello;
+  }
+
+  close(reason = 'done') {
+    if (this.closed) return;
+    try { this._send(encodeCtrl({ t: 'bye', reason })); } catch { /* already closed */ }
+    this._lost('closed', 'Closed.');
+  }
+
+  _send(frame) {
+    if (this.closed || this.dc.readyState !== 'open') throw new RtcTransferError('connection-lost', 'The direct connection to the display is closed.');
+    this.dc.send(frame);
+  }
+
+  _ping() {
+    if (this.closed) return;
+    if (this.missedPongs >= MAX_MISSED_PONGS) {
+      this._lost('connection-lost', 'The display stopped answering over the direct connection.');
+      return;
+    }
+    this.missedPongs += 1;
+    try { this._send(encodeCtrl({ t: 'ping', n: (this.pingN += 1) })); } catch { /* close handler runs */ }
+  }
+
+  _fatal(reason, message) {
+    try { this._send(encodeCtrl({ t: 'error', reason, message: String(message || '').slice(0, 200), fatal: true })); } catch { /* closed */ }
+    this._lost(reason, message);
+  }
+
+  _lost(reason, message) {
+    if (this.closed) return;
+    this.closed = true;
+    this.closeReason = { reason, message };
+    clearInterval(this.pinger);
+    this.dc.removeEventListener('message', this._onMessage);
+    this.dc.removeEventListener('close', this._onClose);
+    this.dc.removeEventListener('error', this._onClose);
+    this.dc.removeEventListener('bufferedamountlow', this._onLow);
+    try { this.dc.close(); } catch { /* ignore */ }
+    this._wake();
+  }
+
+  _receive(data) {
+    if (this.closed) return;
+    let f;
+    try {
+      f = decodeFrame(data, MAX_FRAME);
+    } catch (err) {
+      this._fatal(err instanceof FrameError ? err.reason : 'protocol', err.message);
+      return;
+    }
+    if (f.type === 'data') { this._fatal('protocol', 'the display must not send DATA frames'); return; }
+    const m = f.msg;
+    this.missedPongs = 0; // any traffic proves the peer is alive
+    if (f.xfer === 0) {
+      switch (m.t) {
+        case 'hello': if (!this.helloMsg) this.helloMsg = m; break;
+        case 'ping': try { this._send(encodeCtrl({ t: 'pong', n: m.n })); } catch { /* closed */ } break;
+        case 'pong': break;
+        case 'error': this._lost(typeof m.reason === 'string' ? m.reason.slice(0, 40) : 'protocol', 'The display reported a connection error.'); return;
+        case 'bye': this._lost('connection-lost', 'The display closed the direct connection.'); return;
+        default: break; // unknown connection-level messages are ignored (forward compatible)
+      }
+      this._wake();
+      return;
+    }
+    const tr = this.active;
+    if (!tr || f.xfer !== tr.xfer) { this._wake(); return; } // a finished/stale transfer
+    switch (m.t) {
+      case 'file-accept':
+        tr.accepted = true;
+        if (Number.isInteger(m.window)) tr.window = Math.min(MAX_WINDOW, Math.max(MIN_WINDOW, m.window));
+        break;
+      case 'file-reject':
+        tr.error = new RtcTransferError(String(m.reason || 'rejected').slice(0, 40), typeof m.message === 'string' ? m.message.slice(0, 300) : '', { started: false });
+        break;
+      case 'ack':
+        if (!Number.isSafeInteger(m.received) || m.received < tr.acked || m.received > tr.sent) {
+          this._fatal('protocol', 'invalid ack');
+          return;
+        }
+        tr.acked = m.received;
+        tr.onProgress?.(tr.acked, tr.size);
+        break;
+      case 'status':
+        tr.statusAt += 1;
+        tr.onStatus?.(String(m.phase || ''));
+        break;
+      case 'result':
+        tr.result = m;
+        break;
+      case 'error':
+        tr.error = new RtcTransferError(String(m.reason || 'protocol').slice(0, 40), typeof m.message === 'string' ? m.message.slice(0, 300) : '', { started: tr.sent > 0 });
+        if (m.fatal) { this._lost(tr.error.reason, tr.error.message); return; }
+        break;
+      default: break;
+    }
+    this._wake();
+  }
+
+  // ---- waiting ------------------------------------------------------------------------
+
+  _wake() {
+    for (const w of [...this.waiters]) w.check();
+  }
+
+  /** Resolve when cond() is truthy; reject on transfer error/result failure, lost channel, abort or timeout. */
+  _waitFor(cond, timeoutMs, timeoutReason, timeoutMessage, { signal, tr } = {}) {
+    return new Promise((resolve, reject) => {
+      const w = {};
+      const done = (fn, v) => {
+        this.waiters.delete(w);
+        clearTimeout(w.timer);
+        signal?.removeEventListener('abort', w.check);
+        fn(v);
+      };
+      w.check = () => {
+        try {
+          if (signal?.aborted) return done(reject, new RtcTransferError('cancelled', 'Cancelled.', { started: Boolean(tr?.sent) }));
+          if (tr?.error) return done(reject, tr.error);
+          if (tr?.result && tr.result.ok !== true && !tr.endSent) {
+            return done(reject, new RtcTransferError(String(tr.result.reason || 'processing-failed').slice(0, 40), String(tr.result.message || '').slice(0, 300), { started: Boolean(tr.sent) }));
+          }
+          const v = cond();
+          if (v) return done(resolve, v);
+          if (this.closed) {
+            return done(reject, new RtcTransferError(this.closeReason?.reason || 'connection-lost', this.closeReason?.message, { started: Boolean(tr?.sent) }));
+          }
+        } catch (err) {
+          return done(reject, err);
+        }
+        return undefined;
+      };
+      w.timer = setTimeout(() => done(reject, new RtcTransferError(timeoutReason, timeoutMessage, { started: Boolean(tr?.sent) })), timeoutMs);
+      signal?.addEventListener('abort', w.check);
+      this.waiters.add(w);
+      w.check();
+    });
+  }
+
+  // ---- file transfer ------------------------------------------------------------------
+
+  /**
+   * Send one file. Resolves { ok:true, savedAs, sha256, size } only after the Pi confirmed it saved
+   * the file with the same SHA-256 and size. Rejects with RtcTransferError otherwise.
+   * @param {Blob} file
+   * @param {{ name:string, mime:string, sha256:string, onProgress?:(acked,total)=>void,
+   *           onStatus?:(phase)=>void, signal?:AbortSignal }} meta
+   */
+  async sendFile(file, { name, mime, sha256, onProgress, onStatus, signal }) {
+    if (!this.hello) throw new RtcTransferError('hello-required', 'The display has not identified itself.');
+    if (this.active) throw new RtcTransferError('busy', 'Another file is being sent on this connection.');
+    if (this.closed) throw new RtcTransferError(this.closeReason?.reason || 'connection-lost', this.closeReason?.message);
+    const size = file.size;
+    const tr = {
+      xfer: (this.nextXfer += 1), size, sent: 0, acked: 0, seq: 0, accepted: false, endSent: false,
+      window: Math.min(MAX_WINDOW, Math.max(MIN_WINDOW, Number.isInteger(this.hello.window) ? this.hello.window : DEFAULT_WINDOW)),
+      result: null, error: null, statusAt: 0, onProgress, onStatus,
+    };
+    this.active = tr;
+    try {
+      this._send(encodeCtrl({ t: 'file-start', name, size, mime, sha256 }, tr.xfer));
+      await this._waitFor(() => tr.accepted, this.timeouts.accept, 'accept-timeout', 'The display did not accept the file in time.', { signal, tr });
+      const per = dataBytesPerFrame(this.maxFrame);
+      for (let off = 0; off < size; off += READ_SLICE) {
+        const slice = new Uint8Array(await file.slice(off, Math.min(size, off + READ_SLICE)).arrayBuffer());
+        for (let p = 0; p < slice.length; p += per) {
+          const piece = slice.subarray(p, Math.min(slice.length, p + per));
+          // application window: unacknowledged bytes stay ≤ window
+          await this._waitFor(() => tr.sent - tr.acked + piece.length <= tr.window, this.timeouts.ackStall,
+            'transfer-stalled', 'The display stopped confirming received data.', { signal, tr });
+          // DataChannel buffer
+          await this._waitFor(() => this.dc.bufferedAmount <= BUFFER_HIGH, this.timeouts.ackStall,
+            'transfer-stalled', 'The connection to the display stopped sending.', { signal, tr });
+          const last = tr.sent + piece.length === size;
+          this._send(encodeData(tr.xfer, tr.seq, piece, last));
+          tr.seq += 1;
+          tr.sent += piece.length;
+          if (last) tr.endSent = true;
+        }
+      }
+      // wait for the result; each 'status' (verifying / processing) restarts the timer
+      while (!tr.result) {
+        const seenStatus = tr.statusAt;
+        await this._waitFor(() => tr.result || tr.statusAt !== seenStatus, this.timeouts.result,
+          'result-timeout', 'The display did not confirm that it saved the file.', { signal, tr });
+      }
+      return this._verifyResult(tr, sha256, size);
+    } catch (err) {
+      const e = err instanceof RtcTransferError ? err : new RtcTransferError('protocol', err?.message, { started: tr.sent > 0 });
+      if (e.reason === 'cancelled' || e.reason.endsWith('-timeout') || e.reason === 'transfer-stalled') {
+        try { this._send(encodeCtrl({ t: 'cancel', reason: e.reason }, tr.xfer)); } catch { /* closed */ }
+      }
+      e.started = tr.sent > 0;
+      throw e;
+    } finally {
+      this.active = null;
+    }
+  }
+
+  _verifyResult(tr, sha256, size) {
+    const r = tr.result;
+    if (r.ok !== true) {
+      throw new RtcTransferError(String(r.reason || 'processing-failed').slice(0, 40), String(r.message || '').slice(0, 300), { started: true });
+    }
+    if (typeof r.savedAs !== 'string' || !SAVED_NAME_RX.test(r.savedAs) || r.savedAs.includes('..')) {
+      throw new RtcTransferError('protocol', 'The display did not say which file it saved.', { started: true });
+    }
+    if (r.sha256 !== sha256) throw new RtcTransferError('checksum-mismatch', `The display saved "${r.savedAs}" but its checksum does not match.`, { started: true });
+    if (r.size !== size) throw new RtcTransferError('size-mismatch', `The display saved "${r.savedAs}" but its size does not match.`, { started: true });
+    return { ok: true, savedAs: r.savedAs, sha256: r.sha256, size: r.size };
+  }
+}

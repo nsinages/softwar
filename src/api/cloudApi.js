@@ -9,6 +9,7 @@
 import axios from 'axios';
 import { replaceDevices } from '../data/store';
 import { LOGGED_OUT_EVENT } from './authApi';
+import { heartbeatFrom } from '../utils/deviceStatus';
 
 // Mode detection lives in ./mode.js (also used by the device store); re-exported here.
 export { connectionMode, isCloudMode } from './mode';
@@ -89,6 +90,8 @@ function toStoreDevice(d) {
     port: d.port || 5000,
     online: d.online,
     lastSeen: d.lastSeen,
+    // Authoritative online status: the Pi's authenticated cloud heartbeat (see utils/deviceStatus.js)
+    heartbeat: d.registration === 'saved' ? null : heartbeatFrom(d),
     agentVersion: d.agentVersion || null,
     capabilities: d.capabilities || [],
     storage: d.storage || null,
@@ -97,6 +100,8 @@ function toStoreDevice(d) {
     imageDurations: d.imageDurations && typeof d.imageDurations === 'object' ? d.imageDurations : {},
     addedVia: d.via || null,
     createdAt: d.addedAt ? new Date(d.addedAt).toISOString() : undefined,
+    // Remote (different-network) upload over WebRTC: present only when the website enables it
+    p2p: d.p2p && typeof d.p2p === 'object' ? { ready: d.p2p.ready === true, reason: d.p2p.reason || null } : null,
   };
 }
 
@@ -104,12 +109,20 @@ let networkClaimAllowed = true;
 /** False when the server only accepts pairing codes (NSIGNAGE_NETWORK_CLAIM=off). */
 export const isNetworkClaimAllowed = () => networkClaimAllowed;
 
+let p2pConfig = { enabled: false, iceServers: [] };
+/** Remote upload (WebRTC) settings from the last device list: { enabled, iceServers } (STUN only). */
+export const getP2PConfig = () => p2pConfig;
+
 /** Load this account's Pis from the cloud into the local device cache. */
 export async function syncCloudDevices() {
   try {
     const res = await axios.get('/api/devices', { timeout: 15000 });
     const list = (res.data.devices || []).map(toStoreDevice);
     networkClaimAllowed = res.data.networkClaim !== false;
+    const p = res.data.p2p;
+    p2pConfig = p?.enabled === true && Array.isArray(p.iceServers)
+      ? { enabled: true, iceServers: p.iceServers.filter((s) => typeof s?.urls === 'string' && /^stuns?:/i.test(s.urls)) }
+      : { enabled: false, iceServers: [] };
     replaceDevices(list);
     return { ok: true, devices: list };
   } catch (error) {
@@ -221,9 +234,10 @@ export async function cloudStatus(device) {
   try {
     const res = await axios.get(deviceUrl(device, 'status'), { timeout: 10000 });
     const latency = Date.now() - start;
+    const hb = { heartbeatAgeMs: res.data.heartbeatAgeMs, onlineWindowMs: res.data.onlineWindowMs };
     return res.data.ok
-      ? { ok: true, data: res.data.data, latency, lastSeen: res.data.lastSeen }
-      : { ok: false, saved: Boolean(res.data.saved), error: res.data.error, data: res.data.data, latency, lastSeen: res.data.lastSeen };
+      ? { ok: true, data: res.data.data, latency, lastSeen: res.data.lastSeen, ...hb }
+      : { ok: false, saved: Boolean(res.data.saved), error: res.data.error, data: res.data.data, latency, lastSeen: res.data.lastSeen, ...hb };
   } catch (error) {
     return { ok: false, error: cloudError(error, 'Status check'), latency: Date.now() - start };
   }

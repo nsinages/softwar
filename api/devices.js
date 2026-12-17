@@ -24,7 +24,7 @@
 // UPDATE … WHERE owner_id IS NULL statements, so a Pi can never get two owners.
 import {
   send, handleError, httpError, readJsonBody, requireSameOrigin, clientIp, networkKey, publicView, sha256, keyHash,
-  NEARBY_WINDOW_MS, DEVICE_ID_RX, networkClaimEnabled, deviceFromRow, ORIENTATIONS,
+  NEARBY_WINDOW_MS, ONLINE_WINDOW_MS, DEVICE_ID_RX, networkClaimEnabled, deviceFromRow, ORIENTATIONS,
   validImageDurationName, validImageDurationSeconds, MAX_IMAGE_DURATIONS, IMAGE_DURATION_MIN, IMAGE_DURATION_MAX,
 } from './_lib/cloud.js';
 import crypto from 'node:crypto';
@@ -33,6 +33,7 @@ import { withCustomer, requireUser, linkDevice, legacyBrowserId, requireOwnedDev
 import { setContext, rateLimit } from './_lib/db.js';
 import { redeemPairCode } from './_lib/pairing.js';
 import { cancelDeviceTransfers } from './_lib/transfers.js';
+import { p2pEnabled, rtcSchemaReady, p2pStatus, rtcRowsFor, iceServers, SUPPORTED_PROTOCOLS } from './_lib/rtc.js';
 
 const NONCE_RX = /^[A-Za-z0-9_-]{20,100}$/;
 const HOSTNAME_RX = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/i;
@@ -86,7 +87,15 @@ async function list(t, user) {
   // Source of truth: Supabase (verified Pis and saved records of this customer only; RLS enforces it too)
   const rows = await t`select * from nsignage.devices where owner_id = ${user.id} order by added_at`;
   const now = Date.now();
-  return { ok: true, devices: rows.map((r) => view(deviceFromRow(r), now)), networkClaim: networkClaimEnabled() };
+  const devices = rows.map((r) => view(deviceFromRow(r), now));
+  if (!p2pEnabled() || !(await rtcSchemaReady(t))) return { ok: true, devices, networkClaim: networkClaimEnabled(), p2p: { enabled: false } };
+  // Remote uploads (WebRTC): explicit per-device readiness, never inferred from "online" alone
+  const rtc = await rtcRowsFor(t, rows.map((r) => r.id));
+  for (let i = 0; i < rows.length; i += 1) {
+    const st = p2pStatus(deviceFromRow(rows[i]), rtc.get(rows[i].id), now);
+    devices[i].p2p = st.ready ? { ready: true, protocol: st.protocol } : { ready: false, reason: st.reason };
+  }
+  return { ok: true, devices, networkClaim: networkClaimEnabled(), p2p: { enabled: true, iceServers: iceServers(), protocol: SUPPORTED_PROTOCOLS[0] } };
 }
 
 /** Did this Pi sync from the caller's public network within the last 2 minutes? (system context) */
@@ -198,7 +207,7 @@ async function legacyList(t, req, user) {
       location: r.location || '',
       hostname: r.hostname || null,
       username: r.pi_username,
-      online: now - r.last_seen_at.getTime() < 60_000,
+      online: now - r.last_seen_at.getTime() < ONLINE_WINDOW_MS,
       status,
       sameNetwork: status === 'linkable' ? await onSameNetwork(t, req, r.device_id) : false,
       pairingSupported: (r.capabilities || []).includes('pairing'),

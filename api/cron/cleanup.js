@@ -9,6 +9,7 @@
 import { send, handleError, httpError, safeEqual } from '../_lib/cloud.js';
 import { asSystem } from '../_lib/db.js';
 import { expireTransfers } from '../_lib/transfers.js';
+import { expireRtcSessions, p2pEnabled } from '../_lib/rtc.js';
 
 export default async function handler(req, res) {
   try {
@@ -28,7 +29,15 @@ export default async function handler(req, res) {
       const sightings = await t`delete from nsignage.device_network_sightings where seen_at < now() - interval '15 minutes' returning 1`;
       return { ...r, sightings: sightings.length };
     });
-    const out = { checked, expired, purged };
+    // WebRTC signaling rows (metadata only): expire, clear SDP, purge after 7 days. Kept separate so
+    // a database without the WebRTC migration (feature never enabled) still runs the rest.
+    let rtc = null;
+    try {
+      rtc = await asSystem((t) => expireRtcSessions(t));
+    } catch (err) {
+      if (p2pEnabled()) console.warn('[N-SIGNAGE CRON] rtc cleanup', err.reason || err.message);
+    }
+    const out = { checked, expired, purged, ...(rtc && { rtc }) };
     console.log('[N-SIGNAGE CRON] cleanup', JSON.stringify(out));
     send(res, 200, { ok: true, ...out });
   } catch (err) {

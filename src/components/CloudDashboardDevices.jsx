@@ -1,12 +1,13 @@
 // =============================================
 // N Signage — Customer dashboard: welcome + the account's displays (hosted website)
-// Status comes from each Pi's own heartbeat to the cloud (online = synced in the last minute).
+// Status comes from each Pi's own heartbeat to the cloud (online = synced within the server's
+// online window, 3 idle syncs = 180 s by default), whatever network this browser is on.
 // =============================================
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Plus, Settings2, LogOut, Tv, Film, UploadCloud } from 'lucide-react';
 import StatusBadge from './StatusBadge';
-import { deviceState } from '../utils/deviceStatus';
+import { deviceState, heartbeatAt } from '../utils/deviceStatus';
 import { StorageMeter, OrientationBadge } from './DeviceDisplayInfo';
 import { deviceStorage } from '../utils/deviceDisplay';
 
@@ -90,7 +91,8 @@ export default function CloudDashboardDevices({ devices, statusMap }) {
               {devices.map((d) => {
                 const st = statusMap[d.id];
                 const saved = d.registration === 'saved';
-                const lastSeen = saved ? null : st?.lastSeen || null; // last time THIS browser reached it (localStorage)
+                // last authenticated sync of the Pi with the website (else the last time this browser reached it)
+                const lastSeen = saved ? null : heartbeatAt(d) ?? st?.lastSeen ?? null;
                 const status = deviceState(d, statusMap);
                 return (
                   <tr key={d.id}>

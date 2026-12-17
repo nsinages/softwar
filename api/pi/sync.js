@@ -21,11 +21,24 @@
 //
 // One database transaction per sync: authenticate/register (system context),
 // then everything else in the Pi's own 'device' RLS context.
+//
+// WebRTC remote uploads (REV5 Pis only; docs/WEBRTC-REV4-CONTRACT.md). Connection metadata only.
+//   sync body  rtc: { protocol, version, state: 'ready' | 'unavailable', deliverOffers? }   (absent on REV4
+//              and older: then nothing below happens and the response has no `rtc` field)
+//   response   rtc: { enabled, protocol, armed, armedUntil, offers: [...], pending, iceServers }
+//   POST ?action=rtc-poll   { deviceId, waitSeconds? }          → { rtc }   short long-poll while armed
+//   POST ?action=rtc-answer { deviceId, sessionId, sdp | error } → { state }
+//   POST ?action=rtc-report { deviceId, sessionId, state, ... }  → { state }
+// Same `Authorization: Bearer <device secret>`; these actions never register a new device.
 import {
   sha256, safeEqual, clientIp, networkKey, send, handleError, httpError, readJsonBody, bearerSecret, keyHash,
   DEVICE_ID_RX, cleanReport, cleanResults, canReplaceSecret, cleanImageDurations, IDLE_POLL_SECONDS, UNCLAIMED_POLL_SECONDS, BUSY_POLL_SECONDS,
 } from '../_lib/cloud.js';
-import { withContext, setContext, ms, rateLimit } from '../_lib/db.js';
+import { withContext, setContext, ms, rateLimit, asDevice } from '../_lib/db.js';
+import {
+  cleanRtcReport, recordRtcReport, claimOffersForPi, pendingOfferCount, armedState, hasRtcService, piAnswer, piReport, p2pEnabled, rtcSchemaReady,
+  p2pDeviceAllowed, iceServers, POLL_MAX_WAIT_S, SUPPORTED_PROTOCOLS,
+} from '../_lib/rtc.js';
 
 // New Pis one public network may register per hour (an installer setting up a whole site stays well below)
 const NEW_DEVICES_PER_NETWORK = Math.max(1, Number(process.env.NSIGNAGE_NEW_DEVICES_PER_HOUR) || 30);
@@ -33,14 +46,75 @@ import {
   applyCommandResults, pendingCommandsForPi,
 } from '../_lib/transfers.js';
 
+/**
+ * The `rtc` block for a REV5 Pi (device context). Offers are claimed (handed out once), unless
+ * deliver is false: then only `pending` (how many wait) and the service fetches them with rtc-poll.
+ */
+async function rtcBlock(t, deviceId, { deliver = true } = {}) {
+  if (!p2pEnabled() || !p2pDeviceAllowed(deviceId)) return { enabled: false };
+  const { armed, armedUntil } = await armedState(t, deviceId);
+  const offers = deliver ? await claimOffersForPi(t, deviceId) : [];
+  const pending = deliver ? 0 : await pendingOfferCount(t, deviceId);
+  return { enabled: true, protocol: SUPPORTED_PROTOCOLS[0], armed, armedUntil, offers, pending, iceServers: iceServers() };
+}
+
+/** Authenticate an EXISTING Pi by its secret and run fn(t) as that Pi (one transaction). Never registers. */
+async function asKnownDevice(req, deviceId, bucket, limit, fn) {
+  const secretHash = sha256(bearerSecret(req));
+  return withContext('none', {}, async (t) => {
+    await setContext(t, 'system');
+    const [d] = await t`select secret_hash from nsignage.devices where id = ${deviceId}`;
+    if (!d?.secret_hash || !safeEqual(d.secret_hash, secretHash)) throw httpError(401, 'Device authentication failed', 'bad-device-secret');
+    await rateLimit(bucket, keyHash(deviceId), limit, 3600, t);
+    await setContext(t, 'device', { device: deviceId });
+    return fn(t);
+  });
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function rtcAction(req, res, action) {
+  const body = readJsonBody(req);
+  const deviceId = String(body.deviceId || '');
+  if (!DEVICE_ID_RX.test(deviceId)) throw httpError(400, 'Invalid device id');
+  if (action === 'rtc-answer') {
+    const r = await asKnownDevice(req, deviceId, 'rtc-answer', 240, (t) => piAnswer(t, deviceId, body));
+    return send(res, 200, { ok: true, ...r });
+  }
+  if (action === 'rtc-report') {
+    const r = await asKnownDevice(req, deviceId, 'rtc-pi-report', 600, (t) => piReport(t, deviceId, body));
+    return send(res, 200, { ok: true, ...r });
+  }
+  // rtc-poll: return at once when an offer is waiting, the Pi is not armed, or the feature is off;
+  // otherwise hold up to waitSeconds (≤ NSIGNAGE_RTC_POLL_WAIT_SECONDS), checking every second.
+  const waitS = Math.min(POLL_MAX_WAIT_S(), Math.max(0, Number(body.waitSeconds) || 0));
+  const until = Date.now() + waitS * 1000;
+  let rtc = await asKnownDevice(req, deviceId, 'rtc-poll', 1200, async (t) => {
+    if (!(await hasRtcService(t, deviceId))) throw httpError(409, 'Report the WebRTC service in /api/pi/sync first.', 'rtc-not-reported');
+    return rtcBlock(t, deviceId);
+  });
+  while (rtc.enabled && rtc.armed && !rtc.offers.length && Date.now() + 1000 <= until) {
+    await sleep(1000);
+    rtc = await asDevice(deviceId, (t) => rtcBlock(t, deviceId));
+  }
+  return send(res, 200, { ok: true, serverTime: Date.now(), rtc });
+}
+
 export default async function handler(req, res) {
   try {
     if (req.method !== 'POST') throw httpError(405, 'Method not allowed');
+    const action = String(req.query?.action || '');
+    if (action) {
+      if (!['rtc-poll', 'rtc-answer', 'rtc-report'].includes(action)) throw httpError(404, 'Unknown action');
+      return await rtcAction(req, res, action);
+    }
     const body = readJsonBody(req);
     const deviceId = String(body.deviceId || '');
     if (!DEVICE_ID_RX.test(deviceId)) throw httpError(400, 'Invalid device id');
     const secretHash = sha256(bearerSecret(req));
     const report = cleanReport(body);
+    const rtcReport = cleanRtcReport(body.rtc);
+    let rtc = null;
     const results = cleanResults(body.results);
     const net = networkKey(clientIp(req));
     const mediaJson = JSON.stringify(report.media);
@@ -113,6 +187,14 @@ export default async function handler(req, res) {
       }
       // Media is sent directly to the Pi's upload receiver (api/pi/receiver.js); sync only carries delete commands
       await applyCommandResults(t, deviceId, results);
+      // WebRTC (REV5 Pis only): capability report + offers. REV4 Pis send no `rtc`: no extra query.
+      // With the feature flag off the new tables are never touched (the migration may not be applied yet).
+      if (rtcReport && p2pEnabled() && await rtcSchemaReady(t)) {
+        await recordRtcReport(t, deviceId, rtcReport);
+        rtc = registered ? await rtcBlock(t, deviceId, { deliver: rtcReport.deliverOffers }) : { enabled: false };
+      } else if (rtcReport) {
+        rtc = { enabled: false };
+      }
       return pendingCommandsForPi(t, deviceId);
     });
 
@@ -123,6 +205,7 @@ export default async function handler(req, res) {
       pollSeconds: commands.length ? BUSY_POLL_SECONDS : registered ? IDLE_POLL_SECONDS : UNCLAIMED_POLL_SECONDS,
       registered,
       display: { orientation, imageDurations },
+      ...(rtc && { rtc }),
     });
   } catch (err) {
     handleError(res, err);

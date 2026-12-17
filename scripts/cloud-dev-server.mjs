@@ -41,6 +41,22 @@ if (usePglite) {
 }
 process.env.CRON_SECRET ||= 'local-dev-cron-secret';
 
+// Remote uploads (WebRTC): with --pglite the .env file is not read (no real credentials), but the
+// P2P switches are wanted in both modes. Only NSIGNAGE_P2P_* / NSIGNAGE_RTC_* keys are taken from
+// it there; shell values still win. The same values must be set in Vercel for software.nsinages.in.
+if (usePglite && fs.existsSync(ENV_FILE)) {
+  for (const line of fs.readFileSync(ENV_FILE, 'utf8').split(/\r?\n/)) {
+    const m = /^\s*(NSIGNAGE_(?:P2P|RTC)_[A-Z0-9_]+)\s*=\s*(.*?)\s*$/.exec(line);
+    if (m && process.env[m[1]] === undefined) process.env[m[1]] = m[2].replace(/^"(.*)"$/, '$1').replace(/^'(.*)'$/, '$1');
+  }
+}
+{
+  const { p2pEnabled } = await import(pathToFileURL(path.resolve('api/_lib/rtc.js')).href);
+  const pilot = String(process.env.NSIGNAGE_P2P_DEVICES || '').trim();
+  const pilotCount = pilot && pilot !== '*' ? pilot.split(',').filter((x) => x.trim()).length : 0;
+  console.log(`Remote uploads (WebRTC): ${p2pEnabled() ? 'ON' : 'off'}${p2pEnabled() ? (pilotCount ? `, pilot displays: ${pilotCount}` : ', all displays') : ' (NSIGNAGE_P2P_ENABLED)'}`);
+}
+
 if (!args.includes('--no-build')) {
   const r = spawnSync(process.execPath, [path.resolve('node_modules/vite/bin/vite.js'), 'build', '--outDir', DIST, '--emptyOutDir'],
     { env: { ...process.env, VITE_CONNECTION_MODE: 'cloud' }, stdio: 'inherit' });

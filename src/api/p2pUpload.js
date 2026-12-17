@@ -1,0 +1,47 @@
+// =============================================
+// N Signage — remote upload over WebRTC: app wiring
+//
+// Connects the transport-independent uploader (./p2pUploader.js) to the website: STUN settings
+// and per-display readiness from the device list (cloudApi), signaling (webrtcApi), and the
+// shared checksum cache (one file sent to several displays is hashed once).
+// See ./p2pUploader.js for the flow and docs/WEBRTC-REV4-CONTRACT.md for the protocol.
+// =============================================
+import { getP2PConfig } from './cloudApi';
+import { fileChecksum, checkUploadReadiness } from './transferApi';
+import { findLanRoute } from './lanUpload';
+import { bridgeEligible } from './lanBridge';
+import { createRtcSession, getRtcSession, reportRtcSession, cancelRtcSession } from './webrtcApi';
+import {
+  createP2PUploader, p2pAvailableWith, p2pUnavailableReasonWith, P2P_TEXT, UNSUPPORTED_TEXT, chooseUploadRoute, remoteMethod,
+} from './p2pUploader';
+
+export { P2P_TEXT, UNSUPPORTED_TEXT, chooseUploadRoute, remoteMethod };
+
+/** Can this display receive remote uploads right now (website flag on + display's WebRTC service ready)? */
+export const p2pAvailable = (device) => p2pAvailableWith({ getP2PConfig }, device);
+
+/** Why not (a P2P_TEXT key), or null when available. */
+export const p2pUnavailableReason = (device) => (p2pAvailable(device) ? null : p2pUnavailableReasonWith({ getP2PConfig }, device));
+
+const uploader = createP2PUploader({ createRtcSession, getRtcSession, reportRtcSession, cancelRtcSession, getP2PConfig, fileChecksum });
+
+/** Send one file to one display over WebRTC (same result shape as transferApi.sendFileDirect). */
+export const sendFileP2P = (device, file, opts) => uploader.sendFileP2P(device, file, opts);
+
+/** Close every remote connection (end of a deployment, page left). */
+export const closeAllP2P = () => uploader.closeAll();
+
+/**
+ * How files can reach this cloud display from this browser right now (Upload page, Devices → Test):
+ * same Wi-Fi first, then WebRTC from any network. See chooseUploadRoute.
+ */
+export async function checkUploadRoute(device) {
+  const p2pEnabled = getP2PConfig().enabled;
+  const lan = Boolean(await findLanRoute(device).catch(() => null));
+  // the old tunnel receiver only while remote uploads are off (its "not installed" text is obsolete for REV5)
+  const legacy = lan || p2pEnabled ? null : await checkUploadReadiness(device.piDeviceId).catch(() => null);
+  return chooseUploadRoute({
+    lan, bridge: bridgeEligible(device), p2pEnabled,
+    p2pReady: p2pAvailable(device), p2pReason: p2pUnavailableReason(device), legacy,
+  });
+}

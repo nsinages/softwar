@@ -248,6 +248,11 @@ export function publicView(device, now = Date.now()) {
     // 'unknown' for a saved record: no Pi has confirmed it, so there is no heartbeat to judge by
     status: saved ? 'unknown' : isOnline(device, now) ? 'online' : 'offline',
     lastSeen: device.lastSeen || null,
+    // Authoritative online status is the Pi's own authenticated heartbeat (api/pi/sync.js).
+    // The age is measured on the server clock, so a browser with a wrong clock still judges
+    // freshness correctly: it adds the time since it received this answer (src/utils/deviceStatus.js).
+    heartbeatAgeMs: !saved && device.lastSeen ? Math.max(0, now - device.lastSeen) : null,
+    onlineWindowMs: ONLINE_WINDOW_MS,
     agentVersion: device.agentVersion || null,
     capabilities: device.capabilities || [],
     // Storage only while the Pi is online: an old report may be badly out of date, so the UI
