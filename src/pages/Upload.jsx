@@ -218,6 +218,11 @@ export default function Upload() {
     }
   }
 
+  // This browser already checked the display on its Wi-Fi and could not reach it, and the display
+  // takes remote uploads: skip the same-Wi-Fi helper (its window would only time out) and connect
+  // directly. WebRTC also uses the same-Wi-Fi path when there is one, so nothing is lost.
+  const lanKnownUnreachable = (device) => p2pAvailable(device) && piStatuses[device.id]?.lan?.ok === false;
+
   async function runRelay(id, device, file, transferId = null) {
     const ac = new AbortController();
     controllers.current[id] = ac;
@@ -227,7 +232,8 @@ export default function Upload() {
     const remoteP2P = !transferId && p2pAvailable(device);
     // Development only (VITE_LAN_DIRECT_UPLOAD): the customer's own Pi on this network gets the
     // file straight from the browser. Not reachable / identity mismatch → normal cloud transfer.
-    if (!transferId && bridgeEligible(device) && !(remoteP2P && lanUnreachable.current.has(device.id))) {
+    const skipLan = !transferId && lanKnownUnreachable(device);
+    if (!transferId && !skipLan && bridgeEligible(device) && !(remoteP2P && lanUnreachable.current.has(device.id))) {
       patch(id, { status: 'checking', progress: 0, error: undefined, lan: true, relay: false });
       const r = await runBridge(id, device, file, ac);
       // Only when the display's page never answered (nothing sent) go remote: WebRTC when the display
@@ -244,7 +250,7 @@ export default function Upload() {
         return;
       }
     }
-    if (!transferId) {
+    if (!transferId && !skipLan) {
       patch(id, { status: 'pending', progress: 0, error: undefined, lan: false });
       const base = await findLanRoute(device, { signal: ac.signal });
       if (base) {
@@ -308,7 +314,10 @@ export default function Upload() {
 
   // Must run synchronously inside the click handler (pop-up blockers)
   function openBridgeFor(ids, devices) {
-    if (!ids.some(id => bridgeEligible(devices.find(c => c.id === id)))) return true;
+    if (!ids.some(id => {
+      const d = devices.find(c => c.id === id);
+      return bridgeEligible(d) && !lanKnownUnreachable(d);
+    })) return true;
     bridgeWin.current = openBridgeWindow();
     if (!bridgeWin.current) {
       setFileError('Your browser blocked the N-Signage upload window. Allow pop-ups for this site, then press Upload again.');

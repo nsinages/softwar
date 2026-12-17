@@ -59,6 +59,8 @@ case "${1:-}" in
     echo "== n-signage-rtc"; systemctl --no-pager --lines=0 status "$UNIT" || true
     echo; echo "== local health"; health
     echo; echo "== cloud agent"; grep -m1 -o "AGENT_VERSION = '[^']*'" "$AGENT_PY" || echo "agent not found at $AGENT_PY"
+    echo; echo "== network check (can this network be hole-punched?)"
+    "$BIN" nat-check 2>&1 || true
     echo; echo "== last log lines (no SDP, keys or customer addresses are ever logged)"
     journalctl -u "$UNIT" -n 25 --no-pager || true
     exit 0 ;;

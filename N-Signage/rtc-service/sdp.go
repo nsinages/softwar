@@ -107,24 +107,50 @@ func validateSDP(sdp, kind string) error {
 }
 
 // candidateTypes summarises the candidate TYPES of an SDP for logs ("host×2 srflx×1"); never addresses.
+// candidateTypes summarises candidates for the log: counts per type (ASCII, journald-safe) and, when a
+// side shows more distinct public ports than local sockets, a symmetric-NAT note. One local socket asks
+// every STUN server; a hole-punchable router gives it ONE public port, a symmetric one a port per
+// server. Addresses themselves are never logged.
 func candidateTypes(sdp string) string {
 	counts := map[string]int{}
 	order := []string{"host", "srflx", "prflx", "relay"}
+	hostEP, srflxEP, srflxPorts := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, l := range strings.Split(strings.ReplaceAll(sdp, "\r\n", "\n"), "\n") {
-		if m := sdpCandidateRx.FindStringSubmatch(l); m != nil {
-			counts[strings.ToLower(m[2])]++
+		l = strings.TrimSpace(l)
+		m := sdpCandidateRx.FindStringSubmatch(l)
+		if m == nil {
+			continue
+		}
+		typ := strings.ToLower(m[2])
+		counts[typ]++
+		if f := strings.Fields(l); len(f) >= 6 {
+			ep := f[4] + " " + f[5]
+			switch typ {
+			case "host":
+				hostEP[ep] = true
+			case "srflx":
+				srflxEP[ep] = true
+				srflxPorts[f[5]] = true
+			}
 		}
 	}
 	var parts []string
 	for _, t := range order {
 		if counts[t] > 0 {
-			parts = append(parts, t+"×"+itoa(counts[t]))
+			parts = append(parts, t+"x"+itoa(counts[t]))
 		}
 	}
 	if len(parts) == 0 {
 		return "none"
 	}
-	return strings.Join(parts, " ")
+	out := strings.Join(parts, " ")
+	if len(srflxEP) > 0 {
+		out += "; public ports " + itoa(len(srflxPorts))
+		if len(hostEP) > 0 && len(srflxEP) > len(hostEP) {
+			out += " > local sockets " + itoa(len(hostEP)) + ": SYMMETRIC NAT suspected"
+		}
+	}
+	return out
 }
 
 func itoa(n int) string {

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strconv"
 	"time"
@@ -77,7 +78,18 @@ type cloud struct {
 }
 
 func newCloud(base, deviceID, secret string) *cloud {
-	return &cloud{base: base, deviceID: deviceID, secret: secret, hc: &http.Client{Timeout: 45 * time.Second}}
+	// Short connect/TLS/header limits and a brief idle life: a display moved to another Wi-Fi must not
+	// keep reusing a connection that died with the old network (that hung every poll for 45 s).
+	tr := &http.Transport{
+		Proxy:                 nil,
+		DialContext:           (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 15 * time.Second}).DialContext,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ResponseHeaderTimeout: 30 * time.Second, // the website holds a poll ≤ pollWaitS (8 s)
+		IdleConnTimeout:       30 * time.Second,
+		MaxIdleConns:          2,
+		ForceAttemptHTTP2:     true,
+	}
+	return &cloud{base: base, deviceID: deviceID, secret: secret, hc: &http.Client{Timeout: 45 * time.Second, Transport: tr}}
 }
 
 func (c *cloud) post(ctx context.Context, action string, body map[string]any, out any) error {
@@ -92,6 +104,7 @@ func (c *cloud) post(ctx context.Context, action string, body map[string]any, ou
 	req.Header.Set("User-Agent", "n-signage-rtc/"+version)
 	res, err := c.hc.Do(req)
 	if err != nil {
+		c.hc.CloseIdleConnections() // next attempt dials fresh (network may have changed)
 		return err
 	}
 	defer res.Body.Close()
