@@ -107,6 +107,8 @@ class Base(unittest.TestCase):
         ag.IDENTITY, ag.SECRET = ag.DATA / 'device_identity.json', ag.DATA / 'cloud_secret'
         if hasattr(ag, 'DISPLAY'):
             ag.DISPLAY = ag.DATA / 'display.json'
+        if hasattr(ag, 'DURATIONS'):
+            ag.DURATIONS = ag.DATA / 'durations.json'
         ag.MEDIA.mkdir(parents=True)
         ag.DATA.mkdir(parents=True)
         self.net = FakeNet()
@@ -371,6 +373,47 @@ class OrientationAndStorage(Base):
         self.sync_with({'commands': [], 'display': {'orientation': 'portrait'}})
         self.assertEqual(self.media(), ['a.mp4'])
         self.assertEqual((ag.MEDIA / 'a.mp4').read_bytes(), b'x' * 10)
+
+
+@unittest.skipUnless('image-durations' in ag.CAPABILITIES, 'agent without per-image display time')
+class ImageDurations(OrientationAndStorage):
+    """2.1-ns3: per-image display time from the website saved to data/durations.json for the player."""
+
+    def test_saved_atomically_and_only_valid_entries(self):
+        self.sync_with({'commands': [], 'display': {'orientation': 'landscape', 'imageDurations': {
+            'Drone.png': 25, 'a.jpg': 1, 'big.png': 3600,
+            'zero.png': 0, 'long.png': 3601, 'half.png': 2.5, 'str.png': '10', 'b.png': True, '../x.png': 5, 'd/e.png': 5}}})
+        self.assertEqual(json.loads(ag.DURATIONS.read_text()), {'Drone.png': 25, 'a.jpg': 1, 'big.png': 3600})
+        self.assertEqual(sorted(p.name for p in ag.DATA.iterdir() if p.name.startswith('.')), [], 'no temp file left')
+
+    def test_old_server_without_field_changes_nothing(self):
+        ag.save_durations({'a.png': 5})
+        self.sync_with({'commands': [], 'display': {'orientation': 'landscape'}})
+        self.assertEqual(ag.read_durations(), {'a.png': 5})
+        self.sync_with({'commands': []})
+        self.assertEqual(ag.read_durations(), {'a.png': 5})
+
+    def test_cleared_on_website_is_cleared_on_pi(self):
+        ag.save_durations({'a.png': 5})
+        self.sync_with({'commands': [], 'display': {'orientation': 'landscape', 'imageDurations': {}}})
+        self.assertEqual(ag.read_durations(), {})
+
+    def test_nothing_written_when_empty_and_absent(self):
+        self.sync_with({'commands': [], 'display': {'orientation': 'landscape', 'imageDurations': {}}})
+        self.assertFalse(ag.DURATIONS.exists())
+
+    def test_unchanged_not_rewritten_and_corrupt_file_ignored(self):
+        ag.save_durations({'a.png': 5})
+        before = ag.DURATIONS.stat().st_mtime_ns
+        time.sleep(0.02)
+        self.assertFalse(ag.save_durations({'a.png': 5}))
+        self.assertEqual(ag.DURATIONS.stat().st_mtime_ns, before)
+        ag.DURATIONS.write_text('{oops')
+        self.assertEqual(ag.read_durations(), {})
+
+    def test_capability_announced(self):
+        payload = self.sync_with({'commands': []})
+        self.assertIn('image-durations', payload['capabilities'])
 
 
 @unittest.skipIf(MERGED, 'baseline of the installed V2.1 only')

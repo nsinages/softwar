@@ -3,6 +3,8 @@
 
 2.1-ns2 adds (additive only): the per-display orientation chosen on the website is saved to
 data/display.json for the player, and storage reports include the filesystem's own usedBytes.
+2.1-ns3 adds: per-image display time chosen on the website, saved to data/durations.json
+({"<image file>": seconds}); the player shows each image that long (others: default 10 s).
 """
 import hashlib, http.client, json, logging, os, pwd, re, secrets, shutil, socket, ssl, threading, time, urllib.parse, urllib.request
 from pathlib import Path
@@ -16,9 +18,12 @@ SECRET = DATA / 'cloud_secret'
 # time; kept on the SD card so it survives reboots and offline periods.
 DISPLAY = DATA / 'display.json'
 ORIENTATIONS = ('landscape', 'portrait')
+# Per-image display time chosen on the website. Read by the player; kept across reboots/offline.
+DURATIONS = DATA / 'durations.json'
+DURATION_MIN, DURATION_MAX, MAX_DURATIONS = 1, 3600, 1000
 CLOUD_URL = os.environ.get('NSIGNAGE_CLOUD_URL', 'https://software.nsinages.in').rstrip('/')
-AGENT_VERSION = '2.1-ns2'
-CAPABILITIES = ['sha256', 'range-resume', 'progress', 'storage', 'orientation']
+AGENT_VERSION = '2.1-ns3'
+CAPABILITIES = ['sha256', 'range-resume', 'progress', 'storage', 'orientation', 'image-durations']
 MAX_BYTES = 500 * 1024 * 1024
 STORAGE_MARGIN = 200 * 1024 * 1024
 POLL = 5
@@ -94,6 +99,40 @@ def save_orientation(value):
         f.flush(); os.fsync(f.fileno())
     os.chmod(tmp, 0o644)
     os.replace(tmp, DISPLAY)
+    return True
+
+
+def clean_durations(raw):
+    """Only plain file names with whole seconds 1-3600; anything else is dropped."""
+    out = {}
+    if not isinstance(raw, dict): return out
+    for name, secs in list(raw.items())[:MAX_DURATIONS]:
+        if (isinstance(name, str) and name and '/' not in name and '\\' not in name and name not in ('.', '..')
+                and isinstance(secs, int) and not isinstance(secs, bool) and DURATION_MIN <= secs <= DURATION_MAX):
+            out[name] = secs
+    return out
+
+
+def read_durations():
+    try:
+        with DURATIONS.open() as f: return clean_durations(json.load(f))
+    except (OSError, ValueError):
+        return {}
+
+
+def save_durations(raw):
+    """Atomically replace durations.json when the website's choice changed. None = not sent (old server)."""
+    if raw is None: return False
+    value = clean_durations(raw)
+    if DURATIONS.exists() and read_durations() == value: return False
+    if not DURATIONS.exists() and not value: return False
+    DATA.mkdir(parents=True, exist_ok=True)
+    tmp = DATA / '.durations.json.tmp'
+    with tmp.open('w') as f:
+        json.dump(value, f)
+        f.flush(); os.fsync(f.fileno())
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, DURATIONS)
     return True
 
 
@@ -284,6 +323,10 @@ class Agent:
         try:
             if save_orientation(wanted): log.info('Display orientation set to %s',wanted)
         except OSError as e: log.warning('Could not save display orientation: %s',e)
+        durations=(data.get('display') or {}).get('imageDurations') if isinstance(data.get('display'),dict) else None
+        try:
+            if save_durations(durations): log.info('Image display times updated (%d custom)',len(clean_durations(durations)))
+        except OSError as e: log.warning('Could not save image display times: %s',e)
         commands=data.get('commands') or []; live={c.get('id') for c in commands}
         with self.lock: self.finished &= live
         for cmd in commands:
