@@ -37,3 +37,7 @@ __pycache__/
 *.py[cod]
 *$py.class
 
+
+# REV5 rtc-service local build outputs
+N-Signage/rtc-service/*.exe
+N-Signage/rtc-service/rtc-service

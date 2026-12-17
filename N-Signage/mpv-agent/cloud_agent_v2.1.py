@@ -3,6 +3,13 @@
 
 2.1-ns2 adds (additive only): the per-display orientation chosen on the website is saved to
 data/display.json for the player, and storage reports include the filesystem's own usedBytes.
+2.1-ns3 adds: per-image display time chosen on the website, saved to data/durations.json
+({"<image file>": seconds}); the player shows each image that long (others: default 10 s).
+2.1-ns4 (REV5) adds: remote uploads from any network over WebRTC. When the local WebRTC service
+n-signage-rtc (N-Signage/rtc-service) runs, every sync reports it (`rtc`, docs/WEBRTC-REV4-CONTRACT.md
+§3.1), and when the website says the owner opened the Upload page or an offer waits, the agent wakes
+the service on 127.0.0.1. The agent never handles SDP, keys or media for it. Without the service
+the sync is exactly as before.
 """
 import hashlib, http.client, json, logging, os, pwd, re, secrets, shutil, socket, ssl, threading, time, urllib.parse, urllib.request
 from pathlib import Path
@@ -16,9 +23,15 @@ SECRET = DATA / 'cloud_secret'
 # time; kept on the SD card so it survives reboots and offline periods.
 DISPLAY = DATA / 'display.json'
 ORIENTATIONS = ('landscape', 'portrait')
+# Per-image display time chosen on the website. Read by the player; kept across reboots/offline.
+DURATIONS = DATA / 'durations.json'
+DURATION_MIN, DURATION_MAX, MAX_DURATIONS = 1, 3600, 1000
 CLOUD_URL = os.environ.get('NSIGNAGE_CLOUD_URL', 'https://software.nsinages.in').rstrip('/')
-AGENT_VERSION = '2.1-ns2'
-CAPABILITIES = ['sha256', 'range-resume', 'progress', 'storage', 'orientation']
+AGENT_VERSION = '2.1-ns4'
+CAPABILITIES = ['sha256', 'range-resume', 'progress', 'storage', 'orientation', 'image-durations']
+# REV5 WebRTC upload service: loopback health / wake endpoint (never another host)
+RTC_LOCAL = os.environ.get('NSIGNAGE_RTC_LOCAL', 'http://127.0.0.1:5081').rstrip('/')
+RTC_VERSION_RX = re.compile(r'^[A-Za-z0-9._+-]{1,20}$')
 MAX_BYTES = 500 * 1024 * 1024
 STORAGE_MARGIN = 200 * 1024 * 1024
 POLL = 5
@@ -97,6 +110,40 @@ def save_orientation(value):
     return True
 
 
+def clean_durations(raw):
+    """Only plain file names with whole seconds 1-3600; anything else is dropped."""
+    out = {}
+    if not isinstance(raw, dict): return out
+    for name, secs in list(raw.items())[:MAX_DURATIONS]:
+        if (isinstance(name, str) and name and '/' not in name and '\\' not in name and name not in ('.', '..')
+                and isinstance(secs, int) and not isinstance(secs, bool) and DURATION_MIN <= secs <= DURATION_MAX):
+            out[name] = secs
+    return out
+
+
+def read_durations():
+    try:
+        with DURATIONS.open() as f: return clean_durations(json.load(f))
+    except (OSError, ValueError):
+        return {}
+
+
+def save_durations(raw):
+    """Atomically replace durations.json when the website's choice changed. None = not sent (old server)."""
+    if raw is None: return False
+    value = clean_durations(raw)
+    if DURATIONS.exists() and read_durations() == value: return False
+    if not DURATIONS.exists() and not value: return False
+    DATA.mkdir(parents=True, exist_ok=True)
+    tmp = DATA / '.durations.json.tmp'
+    with tmp.open('w') as f:
+        json.dump(value, f)
+        f.flush(); os.fsync(f.fileno())
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, DURATIONS)
+    return True
+
+
 def storage_report():
     """Filesystem holding the media folder (statvfs, like df): used, free for this user, total."""
     usage = shutil.disk_usage(MEDIA)
@@ -115,6 +162,42 @@ def post_json(url, payload, bearer):
         except ValueError: data={}
         return r.status,data
     finally: conn.close()
+
+
+def local_rtc(method, path, timeout=1.5):
+    """Call the local WebRTC service. None = not installed / not running; {} = it answered an error."""
+    u = urllib.parse.urlsplit(RTC_LOCAL)
+    if u.scheme != 'http' or u.hostname not in ('127.0.0.1', 'localhost', '::1') or not u.port: return None
+    conn = http.client.HTTPConnection(u.hostname, u.port, timeout=timeout)
+    try:
+        headers = {'X-NS-Agent': '1', 'Content-Length': '0'} if method == 'POST' else {}
+        conn.request(method, path, b'' if method == 'POST' else None, headers)
+        r = conn.getresponse(); raw = r.read(64 * 1024)
+        if r.status != 200: return {}
+        try: data = json.loads(raw.decode() or '{}')
+        except ValueError: return {}
+        return data if isinstance(data, dict) else {}
+    except OSError: return None
+    finally: conn.close()
+
+
+def rtc_report():
+    """`rtc` for the sync (contract §3.1), or None when no WebRTC service runs (REV4: field absent)."""
+    h = local_rtc('GET', '/health')
+    if h is None: return None
+    healthy = (h.get('ok') is True and h.get('service') == 'n-signage-rtc' and h.get('protocol') == 1
+               and h.get('state') == 'ready')
+    rep = {'protocol': 1, 'state': 'ready' if healthy else 'unavailable', 'deliverOffers': False}
+    if isinstance(h.get('version'), str) and RTC_VERSION_RX.fullmatch(h['version']): rep['version'] = h['version']
+    return rep
+
+
+def rtc_wake_needed(data):
+    """Sync response says: the owner is on the Upload page, or a connection request is waiting."""
+    r = data.get('rtc') if isinstance(data, dict) else None
+    if not isinstance(r, dict) or r.get('enabled') is not True: return False
+    pending = r.get('pending')
+    return r.get('armed') is True or (isinstance(pending, int) and not isinstance(pending, bool) and pending > 0)
 
 
 class SafeBlobRedirect(urllib.request.HTTPRedirectHandler):
@@ -276,6 +359,8 @@ class Agent:
     def sync(self):
         with self.lock: results=list(self.results); progress=[{'transferId':k,'receivedBytes':v} for k,v in self.progress.items()]
         payload={'deviceId':self.id,'username':linux_username(),'hostname':socket.gethostname(),'localIp':local_ip(),'port':5000,'media':media_list(),'agentVersion':AGENT_VERSION,'results':results,'protocol':2,'capabilities':CAPABILITIES,'storage':storage_report(),'display':{'orientation':read_orientation()},'progress':progress}
+        rtc=rtc_report()
+        if rtc is not None: payload['rtc']=rtc
         status,data=post_json(CLOUD_URL+'/api/pi/sync',payload,self.secret)
         if status!=200: raise RuntimeError(f'Cloud sync failed (HTTP {status}): {data.get("error","unknown error")}')
         with self.lock:
@@ -284,6 +369,12 @@ class Agent:
         try:
             if save_orientation(wanted): log.info('Display orientation set to %s',wanted)
         except OSError as e: log.warning('Could not save display orientation: %s',e)
+        durations=(data.get('display') or {}).get('imageDurations') if isinstance(data.get('display'),dict) else None
+        try:
+            if save_durations(durations): log.info('Image display times updated (%d custom)',len(clean_durations(durations)))
+        except OSError as e: log.warning('Could not save image display times: %s',e)
+        if rtc is not None and rtc_wake_needed(data) and local_rtc('POST','/wake') is None:
+            log.warning('Could not wake the WebRTC upload service (n-signage-rtc)')
         commands=data.get('commands') or []; live={c.get('id') for c in commands}
         with self.lock: self.finished &= live
         for cmd in commands:

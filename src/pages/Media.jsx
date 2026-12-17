@@ -19,6 +19,7 @@ import MediaCard from '../components/MediaCard';
 import { previewBridgeEligible, openBridgeWindow, closeBridgeWindow, loadPreviewsViaBridge, loadFileViaBridge, cachedLanPreview,
   loadPreviewsDirect, fetchFromDisplay, directWorks } from '../api/lanBridge';
 import ConfirmModal from '../components/ConfirmModal';
+import { isCloudDevice, cloudSetImageDuration } from '../api/cloudApi';
 import StatusBadge from '../components/StatusBadge';
 
 export default function Media() {
@@ -51,6 +52,22 @@ export default function Media() {
   const [previewError, setPreviewError] = useState('');
   const previewSeq = useRef(0);
   const previewBlobUrl = useRef('');
+
+  // Seconds each image is shown on the selected display ({ file name: seconds }; others: default)
+  const [durations, setDurations] = useState({});
+  const durationDeviceId = useRef('');
+  useEffect(() => {
+    durationDeviceId.current = selectedDevice?.id || '';
+    setDurations(selectedDevice?.imageDurations || {});
+  }, [selectedDevice]);
+  const canSetDurations = Boolean(selectedDevice && isCloudDevice(selectedDevice));
+
+  async function handleDurationChange(name, seconds) {
+    const device = selectedDevice;
+    const r = await cloudSetImageDuration(device, name, seconds);
+    if (r.ok && durationDeviceId.current === device.id) setDurations(r.imageDurations);
+    return r;
+  }
 
   const fetchSeq = useRef(0);
   const fetchAll = useCallback(async () => {
@@ -441,6 +458,8 @@ export default function Media() {
                     lanPreview={cachedLanPreview(selectedDevice, media)}
                     onDelete={m => setDeleteTarget(m)}
                     onPreview={openPreview}
+                    duration={durations[filename]}
+                    onDurationChange={canSetDurations ? handleDurationChange : undefined}
                   />
                 );
               })}

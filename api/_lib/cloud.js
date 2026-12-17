@@ -149,6 +149,31 @@ const ms = (d) => (d instanceof Date ? d.getTime() : d ? new Date(d).getTime() :
 
 export const ORIENTATIONS = ['landscape', 'portrait'];
 
+// Per-image display time chosen by the customer: { "<file name>": seconds }. Images not listed use
+// the player's default (10 s).
+export const IMAGE_DURATION_MIN = 1;
+export const IMAGE_DURATION_MAX = 3600;
+export const MAX_IMAGE_DURATIONS = 1000;
+const IMAGE_NAME_RX = /\.(jpg|jpeg|png|gif|webp|bmp)$/i;
+
+export function validImageDurationName(name) {
+  return typeof name === 'string' && MEDIA_NAME_RX.test(name) && IMAGE_NAME_RX.test(name);
+}
+
+export function validImageDurationSeconds(v) {
+  return Number.isInteger(v) && v >= IMAGE_DURATION_MIN && v <= IMAGE_DURATION_MAX;
+}
+
+/** Stored map → only valid entries (never trusts the database blindly). */
+export function cleanImageDurations(raw) {
+  const out = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const [name, secs] of Object.entries(raw)) {
+    if (validImageDurationName(name) && validImageDurationSeconds(secs)) out[name] = secs;
+  }
+  return out;
+}
+
 const num = (v) => (v === null || v === undefined ? null : Number(v));
 
 /**
@@ -185,6 +210,7 @@ export function deviceFromRow(r) {
     storage: storageFromRow(r),
     orientation: ORIENTATIONS.includes(r.display_orientation) ? r.display_orientation : 'landscape',
     reportedOrientation: ORIENTATIONS.includes(r.reported_orientation) ? r.reported_orientation : null,
+    imageDurations: cleanImageDurations(r.image_durations),
     media: r.media || [],
     mediaHash: r.media_hash || null,
     currentMedia: r.current_media || null,
@@ -234,6 +260,7 @@ export function publicView(device, now = Date.now()) {
     storage: !saved && isOnline(device, now) ? device.storage || null : null,
     orientation: device.orientation || 'landscape',
     reportedOrientation: device.reportedOrientation || null,
+    imageDurations: device.imageDurations || {},
     method: 'cloud',
   };
 }
@@ -243,7 +270,7 @@ export function hasCapability(device, name) {
 }
 
 // Capabilities a Pi agent may announce (protocol 2+). Unknown values are dropped.
-export const KNOWN_CAPABILITIES = ['sha256', 'range-resume', 'private-blob', 'pairing', 'progress', 'storage', 'orientation'];
+export const KNOWN_CAPABILITIES = ['sha256', 'range-resume', 'private-blob', 'pairing', 'progress', 'storage', 'orientation', 'image-durations'];
 
 // ---- Validation of what a Pi reports ----------------------------------------
 

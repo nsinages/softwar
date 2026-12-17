@@ -10,7 +10,9 @@
 //                     progress: [{ transferId, receivedBytes }] }
 //                   display: { orientation }        (agents with the 'orientation' capability: what they saved)
 //                   storage.usedBytes               (agent 2.1-ns2+: filesystem "used", like df)
-// Response: { ok, serverTime, commands, pollSeconds, registered, display: { orientation } }
+// Response: { ok, serverTime, commands, pollSeconds, registered, display: { orientation, imageDurations } }
+//   display.imageDurations: { "<image file>": seconds } chosen by the owner; images not listed use the
+//   player's default. Agents with the 'image-durations' capability save it for the player.
 //   display.orientation: 'landscape' | 'portrait', chosen by the owner per Pi. The Pi's player fits
 //   every image/video into a 16:9 or 9:16 area at playback time. Older agents ignore it.
 //   registered: true when this Pi belongs to a customer account. Agents with the
@@ -30,7 +32,7 @@
 // Same `Authorization: Bearer <device secret>`; these actions never register a new device.
 import {
   sha256, safeEqual, clientIp, networkKey, send, handleError, httpError, readJsonBody, bearerSecret, keyHash,
-  DEVICE_ID_RX, cleanReport, cleanResults, canReplaceSecret, IDLE_POLL_SECONDS, UNCLAIMED_POLL_SECONDS, BUSY_POLL_SECONDS,
+  DEVICE_ID_RX, cleanReport, cleanResults, canReplaceSecret, cleanImageDurations, IDLE_POLL_SECONDS, UNCLAIMED_POLL_SECONDS, BUSY_POLL_SECONDS,
 } from '../_lib/cloud.js';
 import { withContext, setContext, ms, rateLimit, asDevice } from '../_lib/db.js';
 import {
@@ -120,11 +122,12 @@ export default async function handler(req, res) {
 
     let registered = false;
     let orientation = 'landscape';
+    let imageDurations = {};
     const commands = await withContext('none', {}, async (t) => {
       // ---- authenticate or register (system context) ----
       await setContext(t, 'system');
       const [existing] = await t`
-        select d.id, d.secret_hash, d.owner_id, d.last_seen_at, host(d.local_ip) as local_ip, d.display_orientation,
+        select d.id, d.secret_hash, d.owner_id, d.last_seen_at, host(d.local_ip) as local_ip, d.display_orientation, d.image_durations,
                exists (select 1 from nsignage.legacy_browser_devices l where l.device_id = d.id) as legacy_claimed
         from nsignage.devices d where d.id = ${deviceId} for update`;
       if (!existing) {
@@ -152,6 +155,7 @@ export default async function handler(req, res) {
 
       registered = Boolean(existing?.owner_id);
       if (existing?.display_orientation === 'portrait') orientation = 'portrait';
+      if (existing?.owner_id) imageDurations = cleanImageDurations(existing.image_durations);
       // ---- everything else as this Pi only ----
       await setContext(t, 'device', { device: deviceId });
       await t`
@@ -200,7 +204,7 @@ export default async function handler(req, res) {
       commands,
       pollSeconds: commands.length ? BUSY_POLL_SECONDS : registered ? IDLE_POLL_SECONDS : UNCLAIMED_POLL_SECONDS,
       registered,
-      display: { orientation },
+      display: { orientation, imageDurations },
       ...(rtc && { rtc }),
     });
   } catch (err) {
