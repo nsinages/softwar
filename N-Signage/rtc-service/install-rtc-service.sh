@@ -116,7 +116,7 @@ fi
 sed -e "s|^BASE = Path('/home/ns/n-signage')|BASE = Path('$NS_HOME')|" "$PKG/cloud_agent.py" > "$AGENT_PY.new"
 grep -q "^BASE = Path('$NS_HOME')" "$AGENT_PY.new" || die "could not set the agent's folder to $NS_HOME"
 chown "$NS_USER:$NS_GROUP" "$AGENT_PY.new" && chmod 0644 "$AGENT_PY.new" && mv -f "$AGENT_PY.new" "$AGENT_PY"
-ok "cloud agent $(grep -m1 -o "2\.1-ns[0-9]*" "$AGENT_PY") → $AGENT_PY"
+ok "cloud agent $(grep -m1 -o "^AGENT_VERSION = '[^']*'" "$AGENT_PY" | cut -d"'" -f2) → $AGENT_PY"
 
 systemctl daemon-reload
 systemctl enable "$UNIT" >/dev/null 2>&1
