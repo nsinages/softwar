@@ -1,7 +1,7 @@
 // =============================================
 // N Signage — Dashboard Page
 // =============================================
-import React, { useMemo } from 'react';
+import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Tv,
@@ -19,7 +19,8 @@ import DeviceCard from '../components/DeviceCard';
 import CloudDashboardDevices, { WelcomeCard } from '../components/CloudDashboardDevices';
 
 export default function Dashboard({ user, onLogout }) {
-  const devices = useMemo(() => getDevices(), []);
+  // read on every render: each status refresh also brings new heartbeats from the website
+  const devices = getDevices();
   const { statusMap, isChecking, lastChecked, refresh } = usePiStatus();
   const navigate = useNavigate();
 

@@ -1,5 +1,7 @@
 # WebRTC direct upload: proposed technical contract (website ↔ Raspberry Pi)
 
+> **Superseded (2026-12-15):** this document targets the removed port-8090 receiver and Cloudflare Tunnel (gone since REV3). The current design is [WEBRTC-REV4-CONTRACT.md](WEBRTC-REV4-CONTRACT.md).
+
 **Status (2026-12-08): PROPOSAL, not implemented, not approved.** Branch `feat/webrtc-direct`.
 Nothing in the website, the database, Vercel or any Pi has been changed. This document fixes
 the wire formats that [WEBRTC-DIRECT-PLAN.md](WEBRTC-DIRECT-PLAN.md) left open, so the website

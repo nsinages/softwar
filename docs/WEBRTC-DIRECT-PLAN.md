@@ -1,5 +1,7 @@
 # WebRTC direct transfer (browser ↔ Pi): feasibility report and implementation plan
 
+> **Superseded (2026-12-15):** this document targets the removed port-8090 receiver and Cloudflare Tunnel (gone since REV3). The current design is [WEBRTC-REV4-CONTRACT.md](WEBRTC-REV4-CONTRACT.md).
+
 **Status (2026-12-07):** plan only, on branch `feat/webrtc-direct`, created from `feat/cloud-thumbnails`.
 Production is `main` (9c6f8da) and is not touched. **No code, schema, Pi or Vercel setting
 has been changed yet.** §12 lists the approvals needed.

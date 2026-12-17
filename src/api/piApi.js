@@ -6,9 +6,10 @@
 import axios from 'axios';
 import { getSettings } from '../data/store';
 import {
-  isCloudDevice, cloudMedia, cloudDelete,
+  isCloudDevice, cloudMedia, cloudDelete, cloudStatus,
 } from './cloudApi';
 import { checkLocalHealth } from './localHealth';
+import { cloudStatusEntry } from '../utils/deviceStatus';
 import { sendFileDirect } from './transferApi';
 import { MEDIA_TYPES, IMAGE_EXTS, VIDEO_EXTS, checkMediaFile } from '../../shared/mediaTypes';
 
@@ -103,9 +104,18 @@ function normalizeError(error, context = 'Operation') {
  * @param {{ip: string, port?: number}} device
  * @returns {Promise<{ok: boolean, data?: object, error?: string, latency?: number}>}
  */
-export async function getPiStatus(device) {
-  // Cloud accounts: checked by this browser on the Pi's IP, cached in localStorage (no database call)
-  if (isCloudDevice(device)) return checkLocalHealth(device);
+export async function getPiStatus(device, { fresh = true } = {}) {
+  // Cloud accounts: ONLINE comes from the Pi's authenticated cloud heartbeat; this browser's
+  // direct check on the Pi's IP (same Wi-Fi) is kept separately as `lan` and never makes a
+  // display that is syncing with the website "offline". `fresh` asks the website for this
+  // display's latest heartbeat; without it the one from the last device list is used.
+  if (isCloudDevice(device)) {
+    const [lan, cloud] = await Promise.all([
+      checkLocalHealth(device).catch(() => null),
+      fresh && device.registration !== 'saved' ? cloudStatus(device).catch(() => null) : null,
+    ]);
+    return cloudStatusEntry(device, { lan, cloud: cloud && cloud.heartbeatAgeMs !== undefined ? cloud : null });
+  }
   const start = Date.now();
   try {
     const res = await axios.get(`${piUrl(device.ip, devicePort(device))}/api/status`, {
@@ -226,9 +236,9 @@ export async function deleteMedia(device, filename) {
  * @param {Array<{id, ip, port?}>} devices
  * @returns {Promise<Object>} map of id -> status result
  */
-export async function checkAllDevices(devices) {
+export async function checkAllDevices(devices, opts) {
   const results = await Promise.all(
-    devices.map((d) => getPiStatus(d).then((r) => ({ id: d.id, ...r })))
+    devices.map((d) => getPiStatus(d, opts).then((r) => ({ id: d.id, ...r })))
   );
   const map = {};
   results.forEach((r) => {

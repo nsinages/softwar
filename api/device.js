@@ -9,18 +9,20 @@
 //
 // Uploads use /api/transfer (checksums, cancel/retry, relay copy deleted after delivery).
 import {
-  send, handleError, httpError, readJsonBody, requireSameOrigin, isOnline, MEDIA_NAME_RX,
+  send, handleError, httpError, readJsonBody, requireSameOrigin, isOnline, MEDIA_NAME_RX, ONLINE_WINDOW_MS,
 } from './_lib/cloud.js';
 import { withCustomer, requireOwnedDevice } from './_lib/auth.js';
 
 const CMD_ID_RX = /^[0-9a-f-]{36}$/i;
 
-function statusAction(device) {
-  const online = isOnline(device);
+function statusAction(device, now = Date.now()) {
+  const online = isOnline(device, now);
   return {
     ok: online,
     online,
     lastSeen: device.lastSeen,
+    heartbeatAgeMs: device.lastSeen ? Math.max(0, now - device.lastSeen) : null,
+    onlineWindowMs: ONLINE_WINDOW_MS,
     error: online ? undefined : 'The Raspberry Pi has not connected to the cloud recently. Check that it is powered on and has internet access.',
     data: {
       status: online ? 'online' : 'offline',

@@ -16,6 +16,14 @@
 //
 // epk = the browser's one-time ECDH P-256 public key (public; its hash goes into the ticket).
 // "completed" is set only by the Pi's own report (api/pi/receiver.js).
+//
+// Remote uploads over WebRTC (REV5 Pis; feature flag NSIGNAGE_P2P_ENABLED, see api/_lib/rtc.js and
+// docs/WEBRTC-REV4-CONTRACT.md). Connection METADATA only: SDP + state. Never media bytes.
+//   POST action=rtc-arm     { deviceIds: [...] }        → { armed: [...] }   owner is on the Upload page
+//   POST action=rtc-offer   { deviceId, sdp }            → { session, iceServers }
+//   GET  action=rtc-session&id=&wait=<s>                 → { session }        answer SDP once the Pi answered
+//   POST action=rtc-report  { sessionId, state, ... }    → { session }        connected | completed | failed
+//   POST action=rtc-cancel  { sessionId }                → { session }
 import {
   send, handleError, httpError, readJsonBody, requireSameOrigin, keyHash, DEVICE_ID_RX, SAVED_ID_RX,
 } from './_lib/cloud.js';
@@ -27,6 +35,38 @@ import {
   expireTransfers, receiverForOwner, receiverView, confirmReceiverKey, epkHash, receiverAuthFailedAt,
   requireReceiverReady, receiverHasThumbs, thumbTicketsFor,
 } from './_lib/transfers.js';
+import {
+  p2pEnabled, p2pStatus, rtcRowsFor, createSession, requireOwnSession, sessionView, cancelSession, browserReport,
+  armDevices, iceServers, cleanSessionId, POLL_MAX_WAIT_S,
+} from './_lib/rtc.js';
+
+const P2P_REASON_TEXT = {
+  'p2p-disabled': 'Remote uploads are not enabled on this website.',
+  'p2p-unsupported': 'This display does not support remote uploads yet. Please update the display software or connect to the same Wi-Fi network.',
+  'display-offline': 'The display is offline, so the file cannot be sent now. Nothing was uploaded. Try again when the display is online.',
+  'device-not-verified': 'This display is saved in your account but not connected yet, so files cannot be sent to it. Add it with Find IP first.',
+};
+
+function requireP2P() {
+  if (!p2pEnabled()) throw httpError(409, P2P_REASON_TEXT['p2p-disabled'], 'p2p-disabled');
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** GET rtc-session: optionally wait (≤ POLL_MAX_WAIT_S) until the Pi answered or the session ended. */
+async function sessionWithWait(req) {
+  const id = cleanSessionId(req.query?.id);
+  const waitS = Math.min(POLL_MAX_WAIT_S(), Math.max(0, Number(req.query?.wait) || 0));
+  const until = Date.now() + waitS * 1000;
+  for (let first = true; ; first = false) {
+    const session = await withCustomer(req, async (t, { user }) => {
+      if (first) await rateLimit('rtc-session', keyHash(user.id), 3600, 3600, t);
+      return sessionView(await requireOwnSession(t, user, id));
+    });
+    if (!['offered', 'delivered'].includes(session.state) || Date.now() + 1000 > until) return session;
+    await sleep(1000);
+  }
+}
 
 function requireTickets() {
   if (!ticketsConfigured()) {
@@ -66,6 +106,10 @@ const ticketResponse = (transfer, rc, { ticket, claims }) => ({
 export default async function handler(req, res) {
   try {
     const action = String(req.query?.action || '');
+
+    if (req.method === 'GET' && action === 'rtc-session') {
+      return send(res, 200, { ok: true, session: await sessionWithWait(req) });
+    }
 
     if (req.method === 'GET') {
       if (!['list', 'status', 'target'].includes(action)) throw httpError(404, 'Unknown action');
@@ -147,6 +191,38 @@ export default async function handler(req, res) {
         };
       });
       return send(res, 200, result);
+    }
+
+    if (action === 'rtc-arm') {
+      requireP2P();
+      await rateLimit('rtc-arm', keyHash(user.id), 240, 3600);
+      const armed = await withCustomer(req, (t, { user: me }) => armDevices(t, me, body.deviceIds));
+      return send(res, 200, { ok: true, armed });
+    }
+
+    if (action === 'rtc-offer') {
+      requireP2P();
+      const deviceId = String(body.deviceId || '');
+      checkDeviceId(deviceId);
+      await rateLimit('rtc-offer', keyHash(user.id), 120, 3600);
+      const result = await withCustomer(req, async (t, { user: me }) => {
+        const device = await requireOwnedDevice(t, me, deviceId);          // 404 for anyone but the owner
+        const status = p2pStatus(device, (await rtcRowsFor(t, [deviceId])).get(deviceId));
+        if (!status.ready) throw httpError(409, P2P_REASON_TEXT[status.reason] || P2P_REASON_TEXT['p2p-unsupported'], status.reason);
+        await rateLimit('rtc-offer-device', keyHash(deviceId), 240, 3600, t);
+        const session = await createSession(t, me, device, body.sdp);
+        console.log('[N-SIGNAGE RTC] session created', JSON.stringify({ user: me.id, deviceId, session: session.id }));
+        return { ok: true, session, iceServers: iceServers() };
+      });
+      return send(res, 200, result);
+    }
+
+    if (action === 'rtc-report' || action === 'rtc-cancel') {
+      await rateLimit('rtc-report', keyHash(user.id), 600, 3600);
+      const session = await withCustomer(req, (t, { user: me }) => (action === 'rtc-cancel'
+        ? cancelSession(t, me, body.sessionId)
+        : browserReport(t, me, body)));
+      return send(res, 200, { ok: true, session });
     }
 
     if (action === 'confirm-key') {

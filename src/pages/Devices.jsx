@@ -19,7 +19,9 @@ import {
 import { getDevices, saveDevice, updateDevice, deleteDevice, DEVICES_CHANGED_EVENT } from '../data/store';
 import { getPiStatus } from '../api/piApi';
 import { isCloudMode, isCloudDevice, cloudRename, cloudRemove, syncCloudDevices } from '../api/cloudApi';
-import { checkUploadReadiness } from '../api/transferApi';
+import { checkUploadRoute } from '../api/p2pUpload';
+import { usePiStatus } from '../hooks/usePiStatus';
+import { deviceState, statusCounts, lanState } from '../utils/deviceStatus';
 import CloudAddDevice from '../components/CloudAddDevice';
 import LegacyDevicesPanel from '../components/LegacyDevicesPanel';
 import StatusBadge from '../components/StatusBadge';
@@ -54,6 +56,10 @@ export default function Devices() {
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleteLoading, setDeleteLoading] = useState(false);
   const [testResults, setTestResults] = useState({});
+  // One status rule for every page: the shared poller (heartbeat + same-Wi-Fi check), plus Test results
+  const { statusMap } = usePiStatus();
+  const statusView = useMemo(() => ({ ...statusMap, ...testResults }), [statusMap, testResults]);
+  const counts = statusCounts(devices, statusView);
   const [testingId, setTestingId] = useState(null);
   const [searchQ, setSearchQ] = useState('');
   const [discovered, setDiscovered] = useState(null); // Pi verified by Find IP
@@ -293,10 +299,11 @@ export default function Devices() {
   async function handleTest(device) {
     setTestingId(device.id);
     setTestResults(r => ({ ...r, [device.id]: null }));
-    // Cloud displays: also a real check of the secure upload path (website status + this browser → tunnel → receiver)
+    // Cloud displays: online = the Pi's cloud heartbeat; plus how files can reach it from here
+    // (same Wi-Fi, or WebRTC from any network)
     const [result, upload] = await Promise.all([
       getPiStatus(device),
-      isCloudDevice(device) ? checkUploadReadiness(device.piDeviceId).catch(() => null) : null,
+      isCloudDevice(device) ? checkUploadRoute(device).catch(() => null) : null,
     ]);
     setTestResults(r => ({ ...r, [device.id]: upload ? { ...result, upload } : result }));
     setTestingId(null);
@@ -438,7 +445,7 @@ export default function Devices() {
             <span className="dot dot-online" style={{ width: 6, height: 6 }} />
             <span style={{ color: 'var(--text-muted)' }}>Online:</span>
             <strong style={{ color: 'var(--success)' }}>
-              {Object.values(testResults).filter(r => r?.ok).length}
+              {counts.online}
             </strong>
           </div>
 
@@ -457,7 +464,7 @@ export default function Devices() {
             <span className="dot dot-offline" style={{ width: 6, height: 6 }} />
             <span style={{ color: 'var(--text-muted)' }}>Offline:</span>
             <strong style={{ color: 'var(--danger)' }}>
-              {Object.values(testResults).filter(r => r && !r.ok).length}
+              {counts.offline}
             </strong>
           </div>
         </div>
@@ -498,17 +505,10 @@ export default function Devices() {
               {filtered.map(device => {
                 const testResult = testResults[device.id];
                 const isTesting = testingId === device.id;
-                // Cloud: a name + IP record no Pi has confirmed is always "Saved · not connected";
-                // otherwise the Pi's own heartbeat (reported by the server) until a manual Test runs.
-                const status = cloud && device.registration === 'saved'
-                  ? 'saved'
-                  : isTesting
-                  ? 'checking'
-                  : testResult
-                  ? (testResult.ok ? 'online' : 'offline')
-                  : cloud && typeof device.online === 'boolean'
-                  ? (device.online ? 'online' : 'offline')
-                  : 'unknown';
+                // Same rule as the Dashboard and the sidebar (utils/deviceStatus.js): cloud displays are
+                // online while their authenticated heartbeat is fresh, whatever this browser can reach.
+                const status = isTesting ? 'checking' : deviceState(device, statusView);
+                const lan = cloud && device.registration !== 'saved' ? lanState(device, statusView[device.id]) : 'unknown';
 
                 return (
                   <tr key={device.id}>
@@ -566,12 +566,21 @@ export default function Devices() {
 
                     <td>
                       <StatusBadge status={status} />
+                      {testResult && lan !== 'unknown' && (
+                        <div style={{ fontSize: '11px', marginTop: 3, color: 'var(--text-muted)' }}>
+                          {lan === 'reachable' ? 'Reachable on this Wi-Fi' : status === 'online' ? 'Not on this Wi-Fi (connected through the internet)' : 'Not reachable on this Wi-Fi'}
+                        </div>
+                      )}
                       {testResult?.upload && (
                         <div
                           style={{ fontSize: '11px', marginTop: 3, maxWidth: 220, color: testResult.upload.ready ? 'var(--success)' : 'var(--warning)' }}
                           title={testResult.upload.message || ''}
                         >
-                          {testResult.upload.ready ? 'Secure upload ready' : testResult.upload.message}
+                          {testResult.upload.ready
+                            ? (testResult.upload.p2p && testResult.upload.lan ? 'Upload ready: same Wi-Fi or any network'
+                              : testResult.upload.p2p ? 'Upload ready from any network'
+                              : testResult.upload.lan ? 'Upload ready on the same Wi-Fi' : 'Secure upload ready')
+                            : testResult.upload.message}
                         </div>
                       )}
                       {testResult?.ok && testResult.data?.current_media && (
