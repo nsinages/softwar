@@ -97,6 +97,7 @@ function toStoreDevice(d) {
     storage: d.storage || null,
     orientation: d.orientation === 'portrait' ? 'portrait' : 'landscape',
     reportedOrientation: d.reportedOrientation || null,
+    imageDurations: d.imageDurations && typeof d.imageDurations === 'object' ? d.imageDurations : {},
     addedVia: d.via || null,
     createdAt: d.addedAt ? new Date(d.addedAt).toISOString() : undefined,
     // Remote (different-network) upload over WebRTC: present only when the website enables it
@@ -198,6 +199,21 @@ export async function cloudRename(device, { name, location, ip, orientation }) {
     return { ok: true };
   } catch (error) {
     return { ok: false, error: cloudError(error, 'Saving the device') };
+  }
+}
+
+/** How long one image is shown on this display (seconds), or null to go back to the default. */
+export async function cloudSetImageDuration(device, name, seconds) {
+  try {
+    const res = await axios.patch(
+      `/api/devices?deviceId=${encodeURIComponent(device.piDeviceId)}`,
+      { imageDuration: { name, seconds } },
+      { timeout: 15000 },
+    );
+    syncCloudDevices(); // refresh the local device cache in the background
+    return { ok: true, imageDurations: res.data?.device?.imageDurations || {} };
+  } catch (error) {
+    return { ok: false, error: cloudError(error, 'Saving the display time') };
   }
 }
 

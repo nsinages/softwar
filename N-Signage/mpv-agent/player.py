@@ -21,6 +21,9 @@ MEDIA_EXT = {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp",
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import display_layout  # noqa: E402  (portrait/landscape fitting, same folder)
 DISPLAY_JSON = os.path.join(DATA_DIR, "display.json")
+# Per-image display time chosen on the website ({"<file name>": seconds}), saved by the cloud agent
+DURATIONS_JSON = os.path.join(DATA_DIR, "durations.json")
+DURATION_MIN, DURATION_MAX = 1, 3600
 
 WAYLAND_DISPLAY = os.environ.get("WAYLAND_DISPLAY", "wayland-0")
 XDG_RUNTIME_DIR = os.environ.get("XDG_RUNTIME_DIR", "/run/user/1000")
@@ -89,6 +92,58 @@ def scan_media():
     return sorted(files)
 
 
+def read_durations(path=None):
+    """{file name: seconds} from durations.json; {} when missing, unreadable or invalid."""
+    try:
+        with open(path or DURATIONS_JSON) as fh:
+            raw = json.load(fh)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    return {name: secs for name, secs in raw.items()
+            if isinstance(name, str) and isinstance(secs, int) and not isinstance(secs, bool)
+            and DURATION_MIN <= secs <= DURATION_MAX}
+
+
+def custom_durations(files, durations):
+    """Only the images in this playlist that have their own time: {path: seconds}."""
+    out = {}
+    for path in files:
+        secs = durations.get(os.path.basename(path))
+        if secs is not None and os.path.splitext(path)[1].lower() not in VIDEO_EXT:
+            out[path] = secs
+    return out
+
+
+def load_commands(files, custom):
+    """mpv IPC commands that load the playlist; an image with its own time gets it as a per-file option."""
+    cmds = []
+    for i, path in enumerate(files):
+        cmd = {"name": "loadfile", "url": path, "flags": "replace" if i == 0 else "append"}
+        if path in custom:
+            cmd["options"] = f"image-display-duration={custom[path]}"
+        cmds.append(cmd)
+    return cmds
+
+
+def load_playlist(files, custom):
+    write_playlist(files)
+    if custom:
+        ok = True
+        for cmd in load_commands(files, custom):
+            reply = mpv_send(cmd)
+            if not reply or reply.get("error") != "success":
+                log(f"mpv refused per-image time ({(reply or {}).get('error')}); using the default for all")
+                ok = False
+                break
+        if ok:
+            log(f"Loading playlist ({len(files)} items, {len(custom)} with their own display time)")
+            return
+    log(f"Loading playlist ({len(files)} items)")
+    mpv_command("loadlist", PLAYLIST, "replace")
+
+
 def write_playlist(files):
     tmp = PLAYLIST + ".tmp"
     with open(tmp, "w") as fh:
@@ -128,6 +183,32 @@ def mpv_request(*args):
                     except ValueError:
                         continue
                     if msg.get("request_id") == 1:
+                        return msg
+    except OSError as e:
+        log(f"IPC error: {e}")
+        return None
+
+
+def mpv_send(command):
+    """Send one IPC command object (named arguments) and return its reply."""
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(2)
+            s.connect(IPC_SOCKET)
+            s.sendall((json.dumps({"command": command, "request_id": 2}) + "\n").encode())
+            buf = b""
+            while True:
+                chunk = s.recv(4096)
+                if not chunk:
+                    return None
+                buf += chunk
+                while b"\n" in buf:
+                    line, buf = buf.split(b"\n", 1)
+                    try:
+                        msg = json.loads(line)
+                    except ValueError:
+                        continue
+                    if msg.get("request_id") == 2:
                         return msg
     except OSError as e:
         log(f"IPC error: {e}")
@@ -196,12 +277,11 @@ def main():
                 apply_layout(*wanted)
                 layout = wanted
         files = scan_media()
-        if files != current:
-            current = files
+        custom = custom_durations(files, read_durations())
+        if (files, custom) != current:
+            current = (files, custom)
             if files:
-                write_playlist(files)
-                log(f"Loading playlist ({len(files)} items)")
-                mpv_command("loadlist", PLAYLIST, "replace")
+                load_playlist(files, custom)
             else:
                 log("No media found; showing black screen")
                 mpv_command("stop")

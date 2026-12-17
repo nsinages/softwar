@@ -883,7 +883,7 @@ const setOrientation = (client, pi, orientation) => client.call(devices, { metho
 test('orientation: defaults to landscape, persists per Pi, reaches the right Pi on sync, Pi confirms it', async () => {
   const { owner, pi } = await ownerWithPi('orient1', V21NS2);
   assert.equal((await listed(owner, pi)).orientation, 'landscape');
-  assert.deepEqual((await pi.sync()).body.display, { orientation: 'landscape' });
+  assert.equal((await pi.sync()).body.display.orientation, 'landscape');
 
   // A second Pi in the same account keeps its own setting
   const pi2 = new Pi(owner.ip, V21NS2);
@@ -903,14 +903,14 @@ test('orientation: defaults to landscape, persists per Pi, reaches the right Pi 
 
   // Delivered to that Pi only; pending until the Pi reports it back
   assert.equal((await listed(owner, pi)).reportedOrientation, null);
-  assert.deepEqual((await pi.sync()).body.display, { orientation: 'portrait' });
-  assert.deepEqual((await pi2.sync()).body.display, { orientation: 'landscape' });
+  assert.equal((await pi.sync()).body.display.orientation, 'portrait');
+  assert.equal((await pi2.sync()).body.display.orientation, 'landscape');
   await pi.sync({ display: { orientation: 'portrait' } });
   assert.equal((await listed(owner, pi)).reportedOrientation, 'portrait');
 
   // Back to landscape
   assert.equal((await setOrientation(owner, pi, 'landscape')).status, 200);
-  assert.deepEqual((await pi.sync()).body.display, { orientation: 'landscape' });
+  assert.equal((await pi.sync()).body.display.orientation, 'landscape');
 
   // Strict validation, nothing guessed
   for (const bad of ['sideways', 'Portrait', '', null, 90]) {
@@ -928,7 +928,7 @@ test('orientation: kept while the Pi is offline and applied when it reconnects; 
   assert.equal((await setOrientation(owner, pi, 'portrait')).status, 200, 'can be changed while the Pi is offline');
   const s = await pi.sync(); // reconnects
   assert.equal(s.status, 200);
-  assert.deepEqual(s.body.display, { orientation: 'portrait' });
+  assert.equal(s.body.display.orientation, 'portrait');
   const d = await listed(owner, pi);
   assert.equal(d.reportedOrientation, null, 'an old agent reports nothing (UI says it applies after the agent update)');
   assert.ok(!d.capabilities.includes('orientation'));
@@ -1009,3 +1009,61 @@ test('storage: the Pi own filesystem report, per device, only while online, neve
 });
 
 export { ORIGIN };
+
+// ---- per-image display time (migration 5, agent 2.1-ns3) ----------------------------------
+const setDuration = (client, pi, name, seconds) =>
+  client.call(devices, { method: 'PATCH', query: { deviceId: pi.deviceId }, body: { imageDuration: { name, seconds } } });
+
+test('image durations: set per image, persisted, sent only to that Pi, reset to default with null', async () => {
+  const { owner, pi } = await ownerWithPi('imgdur1', V21NS2);
+  assert.deepEqual((await listed(owner, pi)).imageDurations, {});
+  assert.deepEqual((await pi.sync()).body.display.imageDurations, {});
+  const pi2 = new Pi(owner.ip, V21NS2);
+  assert.equal((await pi2.sync()).status, 200);
+  assert.equal((await claimViaFind(owner, pi2)).status, 200);
+
+  let r = await setDuration(owner, pi, 'Drone.png', 25);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual(r.body.device.imageDurations, { 'Drone.png': 25 });
+  assert.equal(r.body.device.name, 'Shop Display', 'name untouched');
+  assert.equal(r.body.device.orientation, 'landscape', 'orientation untouched');
+  r = await setDuration(owner, pi, 'Maze 2nd (1).jpg', 5);
+  assert.deepEqual(r.body.device.imageDurations, { 'Drone.png': 25, 'Maze 2nd (1).jpg': 5 });
+
+  assert.deepEqual((await pi.sync()).body.display.imageDurations, { 'Drone.png': 25, 'Maze 2nd (1).jpg': 5 });
+  assert.deepEqual((await pi2.sync()).body.display.imageDurations, {}, 'another Pi keeps its own');
+
+  // orientation change keeps durations
+  assert.equal((await setOrientation(owner, pi, 'portrait')).status, 200);
+  assert.deepEqual((await listed(owner, pi)).imageDurations, { 'Drone.png': 25, 'Maze 2nd (1).jpg': 5 });
+
+  r = await setDuration(owner, pi, 'Drone.png', null);
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body.device.imageDurations, { 'Maze 2nd (1).jpg': 5 });
+  assert.deepEqual((await pi.sync()).body.display.imageDurations, { 'Maze 2nd (1).jpg': 5 });
+});
+
+test('image durations: strict validation, other accounts and the Pi itself cannot change them', async () => {
+  const { owner, pi } = await ownerWithPi('imgdur2', V21NS2);
+  for (const [name, seconds] of [['a.png', 0], ['a.png', 3601], ['a.png', 2.5], ['a.png', '10'], ['clip.mp4', 10], ['../x.png', 10], ['', 10], [5, 10]]) {
+    const b = await setDuration(owner, pi, name, seconds);
+    assert.equal(b.status, 400, `rejects ${JSON.stringify([name, seconds])}`);
+    assert.equal(b.body.reason, 'bad-image-duration');
+  }
+  assert.equal((await setDuration(owner, pi, 'a.png', 1)).status, 200);
+  assert.equal((await setDuration(owner, pi, 'b.png', 3600)).status, 200);
+
+  const mallory = new Client('imgdur2m', owner.ip);
+  await register(mallory, 'imgdur2m');
+  assert.equal((await setDuration(mallory, pi, 'a.png', 99)).status, 404);
+  await assert.rejects(
+    db.asDevice(pi.deviceId, (t) => t`update nsignage.devices set image_durations = '{}'::jsonb where id = ${pi.deviceId}`),
+    /not allowed/i,
+  );
+  assert.deepEqual((await listed(owner, pi)).imageDurations, { 'a.png': 1, 'b.png': 3600 });
+
+  // Removing the Pi from the account clears them (a new owner starts from the defaults)
+  assert.equal((await owner.call(devices, { method: 'DELETE', query: { deviceId: pi.deviceId } })).status, 200);
+  const [row] = await sql((t) => t`select image_durations from nsignage.devices where id = ${pi.deviceId}`);
+  assert.deepEqual(row.image_durations, {});
+});

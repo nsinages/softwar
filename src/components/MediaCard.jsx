@@ -10,6 +10,7 @@ import {
   Trash2,
   Eye,
   Loader2,
+  Clock,
 } from 'lucide-react';
 import { piMediaUrl } from '../api/piApi';
 import { isCloudDevice } from '../api/cloudApi';
@@ -70,7 +71,88 @@ function useCloudThumbnail(device, media, enabled) {
   return thumb;
 }
 
-export default function MediaCard({ media, device, isCurrent, onDelete, onPreview, lanPreview }) {
+export const DEFAULT_IMAGE_SECONDS = 10;
+
+/**
+ * "Show for [ 10 ] seconds" — saved when the field loses focus or Enter is pressed.
+ * Empty or the default value = use the display's default time again.
+ */
+function DurationField({ seconds, onSave, pendingUpdate }) {
+  const [text, setText] = useState(seconds ? String(seconds) : '');
+  const [state, setState] = useState({ busy: false, error: '', saved: false });
+  useEffect(() => { setText(seconds ? String(seconds) : ''); }, [seconds]);
+
+  async function commit(raw) {
+    const t = String(raw).trim();
+    let next = null;
+    if (t !== '') {
+      const n = Number(t);
+      if (!Number.isInteger(n) || n < 1 || n > 3600) {
+        setState({ busy: false, error: 'Use 1 to 3600 seconds.', saved: false });
+        return;
+      }
+      next = n === DEFAULT_IMAGE_SECONDS ? null : n;
+    }
+    if (next === (seconds || null)) { setText(next ? String(next) : ''); setState({ busy: false, error: '', saved: false }); return; }
+    setState({ busy: true, error: '', saved: false });
+    const r = await onSave(next);
+    if (r.ok) {
+      setText(next ? String(next) : '');
+      setState({ busy: false, error: '', saved: true });
+    } else {
+      setState({ busy: false, error: r.error || 'Not saved.', saved: false });
+    }
+  }
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+      <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>
+        <Clock size={13} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
+        <span>Show for</span>
+        <input
+          type="number"
+          min={1}
+          max={3600}
+          step={1}
+          inputMode="numeric"
+          className="form-input"
+          value={text}
+          placeholder={String(DEFAULT_IMAGE_SECONDS)}
+          disabled={state.busy}
+          onChange={e => { setText(e.target.value); setState(st => ({ ...st, error: '', saved: false })); }}
+          onBlur={e => commit(e.target.value)}
+          onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+          aria-label="Seconds this image is shown"
+          style={{ width: 70, padding: '3px 6px', fontSize: 'var(--text-xs)', height: 26 }}
+        />
+        <span>sec</span>
+        {state.busy && <Loader2 size={12} style={{ animation: 'spin 0.8s linear infinite' }} />}
+        {!state.busy && seconds ? (
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            style={{ padding: '0 4px', fontSize: 11, height: 22 }}
+            onClick={() => commit('')}
+            title={`Back to the default (${DEFAULT_IMAGE_SECONDS} s)`}
+          >
+            Reset
+          </button>
+        ) : null}
+      </label>
+      {state.error ? (
+        <span style={{ fontSize: 11, color: 'var(--danger)' }}>{state.error}</span>
+      ) : state.saved ? (
+        <span style={{ fontSize: 11, color: 'var(--success)' }}>
+          Saved.{pendingUpdate ? ' Applies after this display gets the N-Signage update.' : ' The display uses it within about a minute.'}
+        </span>
+      ) : !seconds ? (
+        <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>Default ({DEFAULT_IMAGE_SECONDS} s)</span>
+      ) : null}
+    </div>
+  );
+}
+
+export default function MediaCard({ media, device, isCurrent, onDelete, onPreview, lanPreview, duration, onDurationChange }) {
   const mediaType = getMediaType(media.filename || media.name);
   const filename = media.filename || media.name || 'unknown';
   const lanUrl = device ? piMediaUrl(device, filename, media) : null;
@@ -266,6 +348,14 @@ export default function MediaCard({ media, device, isCurrent, onDelete, onPrevie
             </button>
           </div>
         </div>
+
+        {mediaType === 'image' && onDurationChange && (
+          <DurationField
+            seconds={duration}
+            onSave={secs => onDurationChange(filename, secs)}
+            pendingUpdate={!(device?.capabilities || []).includes('image-durations')}
+          />
+        )}
       </div>
     </div>
   );

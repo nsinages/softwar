@@ -107,6 +107,8 @@ class Base(unittest.TestCase):
         ag.IDENTITY, ag.SECRET = ag.DATA / 'device_identity.json', ag.DATA / 'cloud_secret'
         if hasattr(ag, 'DISPLAY'):
             ag.DISPLAY = ag.DATA / 'display.json'
+        if hasattr(ag, 'DURATIONS'):
+            ag.DURATIONS = ag.DATA / 'durations.json'
         ag.MEDIA.mkdir(parents=True)
         ag.DATA.mkdir(parents=True)
         self.net = FakeNet()
@@ -371,6 +373,146 @@ class OrientationAndStorage(Base):
         self.sync_with({'commands': [], 'display': {'orientation': 'portrait'}})
         self.assertEqual(self.media(), ['a.mp4'])
         self.assertEqual((ag.MEDIA / 'a.mp4').read_bytes(), b'x' * 10)
+
+
+@unittest.skipUnless('image-durations' in ag.CAPABILITIES, 'agent without per-image display time')
+class ImageDurations(OrientationAndStorage):
+    """2.1-ns3: per-image display time from the website saved to data/durations.json for the player."""
+
+    def test_saved_atomically_and_only_valid_entries(self):
+        self.sync_with({'commands': [], 'display': {'orientation': 'landscape', 'imageDurations': {
+            'Drone.png': 25, 'a.jpg': 1, 'big.png': 3600,
+            'zero.png': 0, 'long.png': 3601, 'half.png': 2.5, 'str.png': '10', 'b.png': True, '../x.png': 5, 'd/e.png': 5}}})
+        self.assertEqual(json.loads(ag.DURATIONS.read_text()), {'Drone.png': 25, 'a.jpg': 1, 'big.png': 3600})
+        self.assertEqual(sorted(p.name for p in ag.DATA.iterdir() if p.name.startswith('.')), [], 'no temp file left')
+
+    def test_old_server_without_field_changes_nothing(self):
+        ag.save_durations({'a.png': 5})
+        self.sync_with({'commands': [], 'display': {'orientation': 'landscape'}})
+        self.assertEqual(ag.read_durations(), {'a.png': 5})
+        self.sync_with({'commands': []})
+        self.assertEqual(ag.read_durations(), {'a.png': 5})
+
+    def test_cleared_on_website_is_cleared_on_pi(self):
+        ag.save_durations({'a.png': 5})
+        self.sync_with({'commands': [], 'display': {'orientation': 'landscape', 'imageDurations': {}}})
+        self.assertEqual(ag.read_durations(), {})
+
+    def test_nothing_written_when_empty_and_absent(self):
+        self.sync_with({'commands': [], 'display': {'orientation': 'landscape', 'imageDurations': {}}})
+        self.assertFalse(ag.DURATIONS.exists())
+
+    def test_unchanged_not_rewritten_and_corrupt_file_ignored(self):
+        ag.save_durations({'a.png': 5})
+        before = ag.DURATIONS.stat().st_mtime_ns
+        time.sleep(0.02)
+        self.assertFalse(ag.save_durations({'a.png': 5}))
+        self.assertEqual(ag.DURATIONS.stat().st_mtime_ns, before)
+        ag.DURATIONS.write_text('{oops')
+        self.assertEqual(ag.read_durations(), {})
+
+    def test_capability_announced(self):
+        payload = self.sync_with({'commands': []})
+        self.assertIn('image-durations', payload['capabilities'])
+
+
+class FakeRtcService:
+    """A local stand-in for n-signage-rtc's loopback endpoint (GET /health, POST /wake)."""
+
+    def __init__(self, health):
+        import http.server
+        import threading
+        svc = self
+        self.health, self.wakes = health, []
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                body = json.dumps(svc.health).encode()
+                self.send_response(200 if self.path == '/health' else 404)
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_POST(self):
+                svc.wakes.append((self.path, self.headers.get('X-NS-Agent')))
+                self.send_response(200 if self.headers.get('X-NS-Agent') == '1' else 403)
+                self.send_header('Content-Length', '11')
+                self.end_headers()
+                self.wfile.write(b'{"ok":true}')
+
+        self.httpd = http.server.HTTPServer(('127.0.0.1', 0), H)
+        self.url = f'http://127.0.0.1:{self.httpd.server_address[1]}'
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+
+@unittest.skipUnless(hasattr(ag, 'rtc_report'), 'REV5 (2.1-ns4+) agents only')
+class RemoteUploadRev5(OrientationAndStorage):
+    """2.1-ns4: reports the local WebRTC service in every sync and wakes it when the owner is on the Upload page."""
+
+    HEALTHY = {'ok': True, 'service': 'n-signage-rtc', 'version': '1.0.0', 'protocol': 1, 'state': 'ready'}
+
+    def setUp(self):
+        super().setUp()
+        self._rtc = ag.RTC_LOCAL
+        self.svc = None
+
+    def tearDown(self):
+        ag.RTC_LOCAL = self._rtc
+        if self.svc:
+            self.svc.close()
+        super().tearDown()
+
+    def service(self, health):
+        self.svc = FakeRtcService(health)
+        ag.RTC_LOCAL = self.svc.url
+        return self.svc
+
+    def test_no_service_means_no_rtc_field(self):
+        import socket
+        s = socket.socket()
+        s.bind(('127.0.0.1', 0))
+        port = s.getsockname()[1]
+        s.close()
+        ag.RTC_LOCAL = f'http://127.0.0.1:{port}'
+        payload = self.sync_with({'commands': [], 'rtc': {'enabled': True, 'armed': True}})
+        self.assertNotIn('rtc', payload, 'a REV4 Pi (no service) syncs exactly as before')
+
+    def test_healthy_service_reported_and_woken_when_armed(self):
+        svc = self.service(self.HEALTHY)
+        payload = self.sync_with({'commands': [], 'rtc': {'enabled': True, 'armed': True, 'pending': 0}})
+        self.assertEqual(payload['rtc'], {'protocol': 1, 'state': 'ready', 'deliverOffers': False, 'version': '1.0.0'})
+        self.assertEqual(svc.wakes, [('/wake', '1')])
+
+    def test_pending_offer_wakes_but_idle_does_not(self):
+        svc = self.service(self.HEALTHY)
+        self.sync_with({'commands': [], 'rtc': {'enabled': True, 'armed': False, 'pending': 2}})
+        self.assertEqual(len(svc.wakes), 1)
+        for idle in ({'enabled': True, 'armed': False, 'pending': 0}, {'enabled': False}, None,
+                     {'enabled': True, 'armed': 'yes', 'pending': True}):
+            self.sync_with({'commands': [], **({'rtc': idle} if idle is not None else {})})
+        self.assertEqual(len(svc.wakes), 1, 'no wake while not armed / disabled / malformed')
+
+    def test_unhealthy_service_reported_unavailable(self):
+        self.service({**self.HEALTHY, 'state': 'unavailable'})
+        self.assertEqual(self.sync_with({'commands': []})['rtc']['state'], 'unavailable')
+        self.svc.close()
+        self.service({'ok': True, 'service': 'other', 'protocol': 1, 'state': 'ready', 'version': 'bad version!'})
+        rep = self.sync_with({'commands': []})['rtc']
+        self.assertEqual(rep['state'], 'unavailable')
+        self.assertNotIn('version', rep)
+
+    def test_only_loopback_is_ever_contacted(self):
+        ag.RTC_LOCAL = 'http://192.168.1.10:5081'
+        self.assertIsNone(ag.local_rtc('GET', '/health'))
+        ag.RTC_LOCAL = 'https://127.0.0.1:5081'
+        self.assertIsNone(ag.local_rtc('GET', '/health'))
 
 
 @unittest.skipIf(MERGED, 'baseline of the installed V2.1 only')

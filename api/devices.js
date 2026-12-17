@@ -11,6 +11,9 @@
 //   PATCH  ?deviceId=<id> { name?, location?, ip?, hostname?, orientation? }
 //                                                rename (IP/hostname only for saved records); orientation is
 //                                                'landscape' | 'portrait', sent to the Pi on its next sync
+//   PATCH  ?deviceId=<id> { imageDuration: { name, seconds } }
+//                                                how long one image is shown (1-3600 s); seconds null = back
+//                                                to the default. Sent to the Pi on its next sync.
 //   DELETE ?deviceId=<id>                        unregister (media on the Pi is not touched)
 //
 // Ownership is always proven, never assumed:
@@ -22,6 +25,7 @@
 import {
   send, handleError, httpError, readJsonBody, requireSameOrigin, clientIp, networkKey, publicView, sha256, keyHash,
   NEARBY_WINDOW_MS, ONLINE_WINDOW_MS, DEVICE_ID_RX, networkClaimEnabled, deviceFromRow, ORIENTATIONS,
+  validImageDurationName, validImageDurationSeconds, MAX_IMAGE_DURATIONS, IMAGE_DURATION_MIN, IMAGE_DURATION_MAX,
 } from './_lib/cloud.js';
 import crypto from 'node:crypto';
 import net from 'node:net';
@@ -47,6 +51,21 @@ function cleanIp(raw) {
 function cleanOrientation(raw) {
   if (!ORIENTATIONS.includes(raw)) throw httpError(400, 'Choose Portrait or Landscape.', 'bad-orientation');
   return raw;
+}
+
+/** One image's display time: { name, seconds } (seconds null = use the default again). */
+function cleanImageDuration(raw, current) {
+  if (!raw || typeof raw !== 'object') throw httpError(400, 'Invalid image duration.', 'bad-image-duration');
+  const { name, seconds } = raw;
+  if (!validImageDurationName(name)) throw httpError(400, 'Display time can only be set for an image file.', 'bad-image-duration');
+  if (seconds === null) return { name, seconds: null };
+  if (!validImageDurationSeconds(seconds)) {
+    throw httpError(400, `Enter a whole number of seconds from ${IMAGE_DURATION_MIN} to ${IMAGE_DURATION_MAX}.`, 'bad-image-duration');
+  }
+  if (!(name in current) && Object.keys(current).length >= MAX_IMAGE_DURATIONS) {
+    throw httpError(400, `At most ${MAX_IMAGE_DURATIONS} images can have their own display time.`, 'too-many-image-durations');
+  }
+  return { name, seconds };
 }
 
 function cleanText(v, max) {
@@ -231,6 +250,14 @@ async function rename(t, req, user, deviceId) {
   const name = body.name !== undefined ? cleanText(body.name, 64) || current.nickname : current.nickname;
   const location = body.location !== undefined ? cleanText(body.location, 80) : current.location;
   const orientation = body.orientation !== undefined ? cleanOrientation(body.orientation) : current.orientation;
+  const duration = body.imageDuration !== undefined ? cleanImageDuration(body.imageDuration, current.imageDurations) : null;
+  if (duration) {
+    // One key changed atomically in the database: two open tabs editing different images never overwrite each other
+    await t`update nsignage.devices
+            set image_durations = case when ${duration.seconds}::int is null then image_durations - ${duration.name}::text
+                                       else image_durations || jsonb_build_object(${duration.name}::text, ${duration.seconds}::int) end
+            where id = ${deviceId} and owner_id = ${user.id}`;
+  }
   if (current.registration === 'saved') {
     // A saved record's IP/hostname are the customer's own data
     const ip = body.ip !== undefined ? cleanIp(body.ip) : current.localIp;
@@ -266,7 +293,7 @@ async function remove(t, user, deviceId) {
   // Unclaim, and let the Pi register a fresh secret (SD card re-flash). Files on the Pi are NOT deleted.
   const [r] = await t`update nsignage.devices
                       set owner_id = null, added_at = null, added_via = null, nickname = null, location = null, secret_hash = null,
-                          display_orientation = 'landscape'
+                          display_orientation = 'landscape', image_durations = '{}'::jsonb
                       where id = ${deviceId} and owner_id = ${user.id} returning id`;
   if (!r) throw httpError(404, 'This Raspberry Pi is not registered to your account.', 'not-owner');
   await t`insert into nsignage.security_events (event, user_id, device_id) values ('device-removed', ${user.id}, ${deviceId})`;
