@@ -1,0 +1,753 @@
+"""Build the N-Signage employee deployment guide (PDF + plain source files + the REV5 package).
+
+python scripts/build-pi-guide.py <pi-files> <mpv-agent> <out.pdf> <out-dir> <boot-splash> <frames> <rtc-package.tar.gz> <rtc-service>
+  pi-files     flat copies of the reference Pi's files (player.py, v3_app.py, app.py, ...)
+  rtc-package  N-Signage/rtc-service/dist/n-signage-rtc-rev5-<version>.tar.gz (node scripts/build-rtc-package.mjs)
+"""
+import hashlib, os, shutil, sys
+from xml.sax.saxutils import escape
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import ParagraphStyle
+from reportlab.lib.units import mm
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.platypus import (BaseDocTemplate, Frame, PageTemplate, Paragraph, Spacer,
+                                Table, TableStyle, XPreformatted, KeepTogether, PageBreak)
+
+PI = sys.argv[1]          # files fetched from the reference Pi
+REPO = sys.argv[2]        # repo N-Signage/mpv-agent
+OUT_PDF = sys.argv[3]
+OUT_DIR = sys.argv[4]     # plain copies of every file, for scp / USB
+BOOT = sys.argv[5]        # repo N-Signage/boot-splash
+FRAMES = sys.argv[6]      # the N-Sinages animation frames (frame-000.png ...)
+RTC_PKG = sys.argv[7]     # the REV5 remote-upload package (tar.gz)
+RTC_SRC = sys.argv[8]     # repo N-Signage/rtc-service (unit + installer, printed for reference)
+PKG_NAME = os.path.basename(RTC_PKG)
+PKG_SHA = hashlib.sha256(open(RTC_PKG, "rb").read()).hexdigest()
+REV, DATE = "REV5", "18 Dec 2026"
+
+F = "C:/Windows/Fonts/"
+pdfmetrics.registerFont(TTFont("Body", F + "arial.ttf"))
+pdfmetrics.registerFont(TTFont("Body-Bold", F + "arialbd.ttf"))
+pdfmetrics.registerFont(TTFont("Mono", F + "consola.ttf"))
+pdfmetrics.registerFont(TTFont("Mono-Bold", F + "consolab.ttf"))
+pdfmetrics.registerFont(TTFont("Sym", F + "seguisym.ttf"))   # ✓ (not in Consolas)
+from reportlab.lib.fonts import addMapping
+addMapping("Body", 0, 0, "Body"); addMapping("Body", 1, 0, "Body-Bold")
+addMapping("Mono", 0, 0, "Mono"); addMapping("Mono", 1, 0, "Mono-Bold")
+
+INK = colors.HexColor("#1d2330"); MUTED = colors.HexColor("#5b6472")
+ACCENT = colors.HexColor("#2459d6"); CODE_BG = colors.HexColor("#f3f5f9")
+NEW = colors.HexColor("#0f7b3f"); UPD = colors.HexColor("#b45309"); RULE = colors.HexColor("#d5dae3")
+
+body = ParagraphStyle("body", fontName="Body", fontSize=9.5, leading=13, textColor=INK, spaceAfter=4)
+small = ParagraphStyle("small", parent=body, fontSize=8.5, leading=11.5, textColor=MUTED)
+h1 = ParagraphStyle("h1", parent=body, fontName="Body-Bold", fontSize=14, leading=18, textColor=ACCENT,
+                    spaceBefore=10, spaceAfter=6, keepWithNext=1)
+h2 = ParagraphStyle("h2", parent=body, fontName="Body-Bold", fontSize=11, leading=14, spaceBefore=10, spaceAfter=2, keepWithNext=1)
+cmd = ParagraphStyle("cmd", parent=body, fontName="Mono", fontSize=8, leading=10.5, textColor=MUTED, spaceAfter=3)
+code = ParagraphStyle("code", fontName="Mono", fontSize=7, leading=8.6, textColor=INK, backColor=CODE_BG,
+                      borderPadding=(5, 5, 5, 5), spaceBefore=4, spaceAfter=10)
+cell = ParagraphStyle("cell", parent=body, fontSize=8.3, leading=10.6, spaceAfter=0)
+cellb = ParagraphStyle("cellb", parent=cell, fontName="Body-Bold")
+cellm = ParagraphStyle("cellm", parent=cell, fontName="Mono", fontSize=7.6, leading=9.6)
+
+WRAP = 128   # characters that fit one code line at 7 pt Consolas on A4
+story = []
+attachments = []   # (served name, path)
+
+
+def P(text, style=body):
+    story.append(Paragraph(text, style))
+
+
+def split_at_space(line, width):
+    """Cut before width, preferring the last space so words are not broken."""
+    lo = int(width * 0.6)
+    cuts = [line.rfind(" ", lo, width)]
+    for ch in ";,{(":
+        i = line.rfind(ch, lo, width - 1)
+        if i > 0:
+            cuts.append(i + 1)
+    cut = max(cuts)
+    return (line[:cut], line[cut:]) if cut > 0 else (line[:width], line[width:])
+
+
+def code_block(text):
+    """Code that wraps instead of being cut off. A wrapped piece starts with an orange » marker."""
+    out = []
+    for line in text.rstrip("\n").expandtabs(4).split("\n"):
+        if len(line) <= WRAP:
+            out.append(escape(line))
+            continue
+        first, rest = split_at_space(line, WRAP)
+        out.append(escape(first))
+        while rest:
+            if len(rest) <= WRAP - 2:
+                piece, rest = rest, ""
+            else:
+                piece, rest = split_at_space(rest, WRAP - 2)
+            out.append('<font color="#c2410c">»</font> ' + escape(piece))
+    story.append(XPreformatted("\n".join(out), code))
+
+
+def commands(lines):
+    """Shell commands: long ones continue with a trailing backslash, so a paste runs unchanged."""
+    out = []
+    for line in lines:
+        first = True
+        while len(line) > WRAP:
+            cut = line.rfind(" ", 0, WRAP - 2)
+            out.append(("" if first else "    ") + line[:cut] + " \\")
+            line, first = line[cut + 1:], False
+        out.append(("" if first else "    ") + line)
+    story.append(XPreformatted("\n".join(escape(l) for l in out), code))
+
+
+def tag(kind):
+    c = {"NEW": NEW, "UPDATED": UPD, "UNCHANGED": MUTED}[kind]
+    return f' <font name="Body-Bold" size="8" color="{c.hexval().replace("0x", "#")}">[{kind}]</font>'
+
+
+def file_section(title, target, src, kind, note=None, nano=True, copy=True):
+    text = open(src, encoding="utf-8").read().replace("\r\n", "\n")
+    if copy:
+        dest = os.path.join(OUT_DIR, *target.lstrip("/").split("/"))
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        with open(dest, "w", encoding="utf-8", newline="\n") as fh:   # LF only (REV4 shipped one CRLF file)
+            fh.write(text)
+    story.append(KeepTogether([
+        Paragraph(escape(title) + tag(kind), h2),
+        Paragraph(escape(f"sudo nano {target}") if nano else escape(target), cmd),
+        *( [Paragraph(note, small)] if note else [] ),
+    ]))
+    code_block(text)
+
+
+def table(rows, widths, header=True, mono_first=False):
+    data = [[Paragraph(c, cellb if (header and i == 0) else (cellm if j == 0 and mono_first else cell))
+             for j, c in enumerate(r)] for i, r in enumerate(rows)]
+    t = Table(data, colWidths=widths, repeatRows=1 if header else 0)
+    t.setStyle(TableStyle([
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("GRID", (0, 0), (-1, -1), 0.5, RULE),
+        ("BACKGROUND", (0, 0), (-1, 0), CODE_BG if header else colors.white),
+        ("LEFTPADDING", (0, 0), (-1, -1), 5), ("RIGHTPADDING", (0, 0), (-1, -1), 5),
+        ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+    ]))
+    story.append(t)
+    story.append(Spacer(1, 8))
+
+
+# ------------------------------------------------------------------ cover
+story.append(Paragraph("N-SIGNAGE", ParagraphStyle("t0", parent=h1, fontSize=24, leading=28, spaceBefore=0)))
+story.append(Paragraph("EMPLOYEE COPY-PASTE DEPLOYMENT GUIDE", ParagraphStyle("t1", parent=h1, fontSize=15, textColor=INK)))
+P("V2 + V3 + Same-Wi-Fi Upload + Boot Screen + <b>Upload From Any Network</b> &nbsp;•&nbsp; <b>REVISION 5</b> &nbsp;•&nbsp; 18 DEC 2026 &nbsp;•&nbsp; replaces REV4", small)
+story.append(Spacer(1, 6))
+P("<b>Tested end to end</b> on a Raspberry Pi 3B+ running Raspberry Pi OS (Debian 13 trixie, 64-bit) with the desktop "
+  "(labwc) logged in automatically as the first user (uid 1000). Every command and file below is the exact one running "
+  "on that reference Pi (display <font name='Mono'>205b0538eeec019d</font>), which received an image from a phone on a "
+  "different network on 18 Dec 2026.")
+P("<b>Pi already on REV4?</b> Only section 11 “From REV4” is needed: copy one file to the Pi and paste a few commands (about 2 minutes).")
+P("<b>How to paste a file:</b> run the <font name='Mono'>sudo nano …</font> line, paste the code, then "
+  "<b>Ctrl+O → Enter → Ctrl+X</b>. Long lines are wrapped, never cut off: a line that starts with an orange "
+  "<font name='Mono' color='#c2410c'>»</font> continues the line above it — join the two lines and remove the "
+  "<font name='Mono' color='#c2410c'>»</font>. To avoid that, copy the files instead: every file is also attached to "
+  "this PDF (paperclip / attachments panel) and saved next to it in the <font name='Mono'>REV5-files</font> folder (same folder layout as on the Pi).")
+
+story.append(Paragraph("New in REV5", h2))
+table([
+    ["Area", "REV5 change"],
+    ["Upload from any network", "Images and videos can now be uploaded to a display that is on a <b>different network</b> "
+                                "(phone on mobile data, office, home). The phone/PC and the Pi open a direct, encrypted "
+                                "connection through both routers (<b>UDP hole punching</b>, WebRTC). No VPN, port forwarding, "
+                                "tunnel or relay server; the file never passes through the website. New service "
+                                "<font name='Mono'>n-signage-rtc</font>, installed from one package (section 6B)."],
+    ["Cloud agent 2.1-ns4", "Tells the website the display can take remote uploads and wakes "
+                            "<font name='Mono'>n-signage-rtc</font> when someone opens the Upload page. Installed by the "
+                            "package (also printed in section 4)."],
+    ["Network check", "<font name='Mono'>sudo ./install-rtc-service.sh --status</font> says whether the display's network "
+                      "allows hole punching: <b>GOOD</b>, <b>SYMMETRIC NAT</b> or <b>FIREWALL</b> (section 10)."],
+    ["Guide fixes", "REV4's splash <font name='Mono'>scp</font> line used user <font name='Mono'>ns01</font> (now "
+                    "<font name='Mono'>ns</font>); one file in REV4-files had Windows line endings (all files are now LF); "
+                    "section 7 expected agent 2.1-ns2 (now 2.1-ns4)."],
+], [32 * mm, 146 * mm])
+
+story.append(Paragraph("Included from REV4", h2))
+table([
+    ["Area", "REV4 change"],
+    ["Boot screen", "No Raspberry Pi rainbow square, “Welcome” screen, boot text, mouse pointer, wallpaper or icons. "
+                    "Power-on shows the <b>N-Sinages animation</b>, which stops on the logo and stays until the first "
+                    "video plays. New: <font name='Mono'>n-signage-splash</font>, <font name='Mono'>n-signage-kiosk-desktop</font>, "
+                    "<font name='Mono'>n-signage-splash.path/.service</font> and the animation frames (section 4B)."],
+    ["Vertical start", "After a reboot the first video played upright for a few seconds, then turned. "
+                       "<font name='Mono'>player.py</font> now starts mpv already rotated."],
+    ["Media previews", "The website's Media page showed only icons. The Pi now makes a small picture of every image and "
+                       "video (<font name='Mono'>/lan-thumb</font> in <font name='Mono'>app/lan_upload.py</font>); the "
+                       "page shows them by itself over the same Wi-Fi, and clicking a card opens the full picture or video."],
+    ["Upload fix", "Uploads from the website failed in current Chrome (“Connection to the display was lost”, "
+                   "<font name='Mono'>net::ERR_ACCESS_DENIED</font>). <font name='Mono'>app/lan_upload.py</font> now reads "
+                   "the file into memory before sending it, and says where a failed upload stopped (0% or part way)."],
+], [32 * mm, 146 * mm])
+
+story.append(Paragraph("Included from REV3", h2))
+table([
+    ["Area", "REV3 change"],
+    ["Uploads", "The website now sends images and videos straight to the Pi over the <b>same Wi-Fi</b> as the phone or "
+                "laptop. The Cloudflare tunnel, the secure upload receiver (port 8090) and their env files are "
+                "<b>removed</b>. New file <font name='Mono'>app/lan_upload.py</font> + 2 lines in "
+                "<font name='Mono'>app/app.py</font>."],
+    ["TV position", "Website option is now <b>Horizontal / Vertical</b> (was Landscape / Portrait). Vertical = TV mounted on "
+                    "its side; the Pi rotates every image and video 270° to fill the tall screen. Needs cloud agent "
+                    "<b>2.1-ns2</b>, new <font name='Mono'>player/display_layout.py</font> and the updated "
+                    "<font name='Mono'>player/player.py</font>."],
+    ["Player start", "Player hung on “Waiting for Wayland display…”. New ACL script + player drop-in give user "
+                     "<font name='Mono'>ns</font> access to the desktop's Wayland socket."],
+    ["Missing steps", "Added: create <font name='Mono'>device_identity.json</font>, install <font name='Mono'>acl</font>, "
+                      "disable the conflicting <font name='Mono'>dnsmasq.service</font>, file ownership/permissions."],
+    ["Smooth video", "Player now draws with the GPU (<font name='Mono'>--vo=gpu,wlshm --gpu-context=wayland</font>) "
+                     "instead of software (<font name='Mono'>--vo=wlshm</font>): CPU use dropped from about 330% to 40%; no more stuck "
+                     "or stuttering video."],
+    ["Readability", "REV2 cut off long lines (hotspot and enable commands, long code lines). All lines are now complete."],
+], [32 * mm, 146 * mm])
+P("Full error list with causes and fixes: <b>section 10</b>. Upgrading a Pi that already runs REV4, REV3 or REV2: <b>section 11</b>.", small)
+story.append(PageBreak())
+
+# ------------------------------------------------------------------ 1-2
+story.append(Paragraph("1. FRESH PI — BASE COMMANDS", h1))
+commands([
+    "sudo apt update",
+    "sudo apt full-upgrade -y",
+    "sudo apt install -y python3 python3-venv python3-pip python3-flask python3-cryptography mpv ffmpeg network-manager iw nftables dnsmasq iproute2 curl acl plymouth plymouth-themes",
+    "sudo systemctl disable --now dnsmasq.service",
+    "sudo systemctl enable NetworkManager",
+    "sudo systemctl start NetworkManager",
+    "sudo id ns >/dev/null 2>&1 || sudo useradd -m -s /bin/bash ns",
+    "sudo usermod -aG sudo,video,render ns",
+    "sudo mkdir -p /home/ns/n-signage/{app,player,discovery,media,data}",
+    "sudo mkdir -p /home/ns/n-signage-v3",
+    "sudo mkdir -p /etc/systemd/system/n-signage-player.service.d",
+    "sudo mkdir -p /usr/share/n-signage/splash-frames",
+    "sudo chown -R ns:ns /home/ns/n-signage /home/ns/n-signage-v3",
+])
+P("<b>Why:</b> <font name='Mono'>acl</font> provides <font name='Mono'>setfacl</font> for the Wayland fix. "
+  "The dnsmasq <i>package</i> is still needed (NetworkManager's hotspot runs its own copy), but the "
+  "<i>dnsmasq.service</i> must stay off: it grabs port 53 and fails, and blocks the hotspot's DHCP/DNS.", small)
+
+story.append(Paragraph("2. PYTHON ENVIRONMENTS", h1))
+commands([
+    "sudo -u ns python3 -m venv /home/ns/n-signage/venv",
+    "sudo -u ns /home/ns/n-signage/venv/bin/pip install --upgrade pip",
+    "sudo -u ns /home/ns/n-signage/venv/bin/pip install Flask==3.1.3 Werkzeug==3.1.9 cryptography==43.0.0",
+    "sudo python3 -m venv /home/ns/n-signage-v3/venv",
+    "sudo /home/ns/n-signage-v3/venv/bin/pip install --upgrade pip",
+    "sudo /home/ns/n-signage-v3/venv/bin/pip install Flask==3.1.3",
+])
+
+story.append(Paragraph("3. DEVICE IDENTITY — ONE COMMAND BLOCK", h1))
+P("REV2 never created this file, so discovery and the cloud agent crashed on first start. It is derived from the Pi's "
+  "own serial number, so it is unique per Pi and stays the same after a reinstall. <b>Never copy it to another Pi.</b>")
+commands([
+    "SERIAL=$(awk -F': ' '/^Serial/{print $2}' /proc/cpuinfo)",
+    "DID=$(printf 'n-signage:%s' \"$SERIAL\" | sha256sum | cut -c1-16)",
+    "echo \"{\\\"device_id\\\": \\\"$DID\\\"}\" | sudo -u ns tee /home/ns/n-signage/data/device_identity.json",
+    "sudo chmod 600 /home/ns/n-signage/data/device_identity.json",
+])
+P("Expected output: <font name='Mono'>{\"device_id\": \"</font><i>16 hex characters</i><font name='Mono'>\"}</font>.", small)
+story.append(PageBreak())
+
+# ------------------------------------------------------------------ 4 source files
+story.append(Paragraph("4. SOURCE FILES — CREATE / OPEN → PASTE THE MATCHING CODE", h1))
+P("Ctrl+O → Enter → Ctrl+X after each file. Tags: <font color='#0f7b3f'><b>[NEW]</b></font> file did not exist in REV2, "
+  "<font color='#b45309'><b>[UPDATED]</b></font> replaces older code (REV5 changes only the cloud agent), [UNCHANGED] same "
+  "as REV2 (repeated so this guide is complete on its own).")
+
+file_section("player/player.py", "/home/ns/n-signage/player/player.py", f"{PI}/player.py", "UPDATED",
+             "<b>REV4:</b> starts mpv already rotated (<font name='Mono'>--video-rotate</font>), so a Vertical TV never shows the first video upright. "
+             "Draws with the GPU (<font name='Mono'>--vo=gpu,wlshm</font>) so video plays smoothly, and adds the TV position (Horizontal / Vertical): reads <font name='Mono'>data/display.json</font> written by "
+             "the cloud agent and applies it to mpv live, without restarting playback.")
+file_section("player/display_layout.py", "/home/ns/n-signage/player/display_layout.py",
+             f"{REPO}/display_layout.py", "NEW",
+             "Rotation rules used by the player. If a Vertical TV shows the picture upside down, see section 8.")
+file_section("V3 Wi-Fi app.py", "/home/ns/n-signage-v3/app.py", f"{PI}/v3_app.py", "UNCHANGED")
+file_section("V3 portal_redirect.py", "/home/ns/n-signage-v3/portal_redirect.py", f"{PI}/portal_redirect.py", "UNCHANGED")
+file_section("wifi_fallback.sh", "/home/ns/n-signage-v3/wifi_fallback.sh", f"{PI}/wifi_fallback.sh", "UNCHANGED")
+file_section("discovery_server.py", "/home/ns/n-signage/discovery/discovery_server.py",
+             f"{PI}/discovery_server.py", "UNCHANGED")
+file_section("n-signage-portal.nft", "/etc/n-signage-portal.nft", f"{PI}/portal.nft", "UNCHANGED")
+file_section("V2 API app.py", "/home/ns/n-signage/app/app.py", f"{PI}/app.py", "UPDATED",
+             "Only change: the two <font name='Mono'>lan_upload</font> lines right after "
+             "<font name='Mono'>STARTED = …</font>. They add the same-Wi-Fi upload page.")
+file_section("app/lan_upload.py", "/home/ns/n-signage/app/lan_upload.py", f"{REPO}/lan_upload.py", "UPDATED",
+             "Small page at <font name='Mono'>http://&lt;pi-ip&gt;:5000/lan-upload</font>. The website opens it in a "
+             "pop-up and hands it the chosen file; it only accepts files from software.nsinages.in and checks that "
+             "the Pi is the one the user picked. <b>REV4:</b> also <font name='Mono'>/lan-thumb/&lt;file&gt;</font> — a "
+             "small JPEG of each image / video frame, made with ffmpeg and cached in "
+             "<font name='Mono'>data/thumbs</font> — and full-file previews for the website's Media page. It copies each "
+             "file into memory before uploading it (Chrome blocks sending the picked file directly).")
+file_section("Cloud Agent cloud_agent.py (2.1-ns4)", "/home/ns/n-signage/app/cloud_agent.py",
+             f"{PI}/cloud_agent.py", "UPDATED",
+             "<b>REV5:</b> 2.1-ns4 (replaces 2.1-ns2). Reports the remote-upload service to the website and wakes it when "
+             "someone opens the Upload page; also saves the TV position (<font name='Mono'>data/display.json</font>) and "
+             "the per-image times (<font name='Mono'>data/durations.json</font>) and reports storage. The REV5 package "
+             "(section 6B) installs this same file by itself, so pasting it here is optional.")
+file_section("Wayland access script", "/usr/local/sbin/n-signage-wayland-acl", f"{PI}/acl.sh", "NEW",
+             "The desktop session (uid 1000) keeps <font name='Mono'>/run/user/1000</font> private, so the player "
+             "user <font name='Mono'>ns</font> could never open the display. If the desktop user is not uid 1000 "
+             "(check with <font name='Mono'>id -u</font> as that user), replace 1000 here and in the player service.")
+
+story.append(Paragraph("Systemd services", h1))
+for unit, kind in [("n-signage-api.service", "UNCHANGED"), ("n-signage-cloud.service", "UNCHANGED"),
+                   ("n-signage-player.service", "UNCHANGED")]:
+    file_section(unit, f"/etc/systemd/system/{unit}", f"{PI}/{unit}", kind)
+file_section("Player drop-in: wayland-acl.conf", "/etc/systemd/system/n-signage-player.service.d/wayland-acl.conf",
+             f"{PI}/wayland-acl.conf", "NEW",
+             "Runs the Wayland access script (as root, the + sign) before the player starts, and waits for the "
+             "desktop instead of timing out.")
+for unit in ["n-signage-v3.service", "n-signage-portal-redirect.service", "n-signage-wifi-fallback.service",
+             "n-signage-discovery.service"]:
+    file_section(unit, f"/etc/systemd/system/{unit}", f"{PI}/{unit}", "UNCHANGED")
+
+P("<b>Removed in REV3:</b> <font name='Mono'>upload/receiver.py</font>, <font name='Mono'>n-signage-upload.service</font>, "
+  "<font name='Mono'>n-signage-tunnel.service</font>, <font name='Mono'>/etc/n-signage-upload.env</font>, "
+  "<font name='Mono'>/etc/n-signage-tunnel.env</font> and the cloudflared install. Do not create them.", small)
+
+# ------------------------------------------------------------------ 4B boot screen
+story.append(PageBreak())
+story.append(Paragraph("4B. BOOT SCREEN — N-SINAGES ANIMATION", h1))
+P("Replaces the Raspberry Pi boot screens with the N-Sinages animation, turned the same way as the videos "
+  "(Horizontal / Vertical), and hides the desktop. The animation plays once, stops on the logo, and the logo stays "
+  "until the first video starts. When the TV position is changed on the website, the animation is rebuilt by itself "
+  "(about 3 minutes, shown from the next boot).")
+story.append(Paragraph("Animation frames — copy, do not type", h2))
+P("150 pictures <font name='Mono'>frame-000.png … frame-149.png</font> (12 MB), 10 per second. They are in "
+  "<font name='Mono'>REV5-files/usr/share/n-signage/splash-frames</font> next to this PDF (not attached to the PDF: too "
+  "big). From the laptop, in the folder that holds REV5-files (replace &lt;pi-ip&gt; with the Pi's address, "
+  "<font name='Mono'>hostname -I</font> on the Pi):")
+commands([
+    "scp -r REV5-files/usr/share/n-signage/splash-frames ns@<pi-ip>:/tmp/",
+])
+P("Then on the Pi:")
+commands([
+    "sudo mkdir -p /usr/share/n-signage/splash-frames",
+    "sudo cp /tmp/splash-frames/frame-*.png /usr/share/n-signage/splash-frames/",
+    "ls /usr/share/n-signage/splash-frames | wc -l",
+])
+P("Expected: <font name='Mono'>150</font>. A USB stick works too: copy the folder's PNG files into "
+  "<font name='Mono'>/usr/share/n-signage/splash-frames/</font>. To use a new animation later, replace the frames and run "
+  "<font name='Mono'>sudo n-signage-splash --force</font>.", small)
+file_section("Boot animation builder", "/usr/local/sbin/n-signage-splash", f"{BOOT}/n-signage-splash", "NEW",
+             "Turns and sizes the frames for the TV position, finds the logo frame, writes the Plymouth theme "
+             "<font name='Mono'>n-signage</font> and puts it in the boot image (initramfs). Skips the work when nothing changed.")
+file_section("Desktop hider", "/usr/local/sbin/n-signage-kiosk-desktop", f"{BOOT}/n-signage-kiosk-desktop", "NEW",
+             "Turns off the rainbow square and boot messages, gives the desktop an invisible mouse pointer, shows the "
+             "logo instead of the wallpaper, removes desktop icons and hides the taskbar. Safe to run again.")
+file_section("n-signage-splash.path", "/etc/systemd/system/n-signage-splash.path", f"{BOOT}/n-signage-splash.path", "NEW",
+             "Watches the TV position file written by the cloud agent.")
+file_section("n-signage-splash.service", "/etc/systemd/system/n-signage-splash.service",
+             f"{BOOT}/n-signage-splash.service", "NEW",
+             "Rebuilds the animation at low priority when the TV position changes.")
+frames_dest = os.path.join(OUT_DIR, "usr", "share", "n-signage", "splash-frames")
+os.makedirs(frames_dest, exist_ok=True)
+for name in sorted(os.listdir(FRAMES)):
+    if name.endswith(".png"):
+        shutil.copyfile(os.path.join(FRAMES, name), os.path.join(frames_dest, name))
+
+# ------------------------------------------------------------------ 4C remote upload (hole punching)
+story.append(PageBreak())
+story.append(Paragraph("4C. UPLOAD FROM ANY NETWORK — HOLE PUNCHING (REV5)", h1))
+P("How it works: when the customer opens the Upload page, the website tells the display. The phone/PC and the display "
+  "each learn their own public address from a STUN server and exchange it through the website; then both send UDP "
+  "packets to each other at the same time, which opens a path through both routers (“hole punching”). The file goes "
+  "straight from the browser to the display, encrypted (DTLS), checked with SHA-256, and is saved through the same "
+  "<font name='Mono'>/api/upload</font> as a same-Wi-Fi upload. Nothing listens on a public port; the display only makes "
+  "outgoing connections. Same-Wi-Fi upload keeps working exactly as before.")
+story.append(Paragraph("The package — copy, do not type", h2))
+P(f"<font name='Mono'>{PKG_NAME}</font> (14 MB) is in <font name='Mono'>REV5-files</font> next to this PDF. It contains "
+  "the service program for every Pi (64-bit and 32-bit Raspberry Pi OS), the systemd unit, cloud agent 2.1-ns4, the "
+  "installer and checksums. The installer checks the checksums, picks the right program for the Pi, backs up the old "
+  "cloud agent and starts everything. It is installed in section 6B, after the first boot (it needs the "
+  "<font name='Mono'>cloud_secret</font> that the cloud agent creates on its first start).")
+P(f"SHA-256 of the package (check on the Pi with <font name='Mono'>sha256sum /tmp/{PKG_NAME}</font>):", small)
+story.append(XPreformatted(PKG_SHA, code))
+file_section("n-signage-rtc.service", "inside the package: written to /etc/systemd/system/ by the installer — do not paste",
+             f"{RTC_SRC}/n-signage-rtc.service", "NEW",
+             "Printed for reference. The installer fills in the @USER@ / @HOME@ values from "
+             "<font name='Mono'>n-signage-cloud.service</font>. Runs as user ns, can write only "
+             "<font name='Mono'>data/rtc-tmp</font>, at most 128 MB of memory.", nano=False, copy=False)
+file_section("install-rtc-service.sh", "inside the package — run it, do not paste",
+             f"{RTC_SRC}/install-rtc-service.sh", "NEW",
+             "<font name='Mono'>sudo ./install-rtc-service.sh</font> installs or upgrades, "
+             "<font name='Mono'>--status</font> shows health, versions, the network check and the log, "
+             "<font name='Mono'>--uninstall</font> removes it and restores the previous cloud agent.", nano=False, copy=False)
+shutil.copyfile(RTC_PKG, os.path.join(OUT_DIR, PKG_NAME))
+
+# ------------------------------------------------------------------ 5 permissions + hotspot
+story.append(PageBreak())
+story.append(Paragraph("5. PERMISSIONS + HOTSPOT PROFILE — COMMANDS", h1))
+commands([
+    "sudo chown -R ns:ns /home/ns/n-signage /home/ns/n-signage-v3",
+    "sudo chmod 755 /usr/local/sbin/n-signage-wayland-acl",
+    "sudo chmod 755 /usr/local/sbin/n-signage-splash /usr/local/sbin/n-signage-kiosk-desktop",
+    "sudo chmod 755 /home/ns/n-signage-v3/wifi_fallback.sh",
+    "sudo nmcli connection show N-Signage-Setup >/dev/null 2>&1 || sudo nmcli connection add type wifi ifname wlan0-ap con-name N-Signage-Setup ssid N-Signage-Setup",
+    "sudo nmcli connection modify N-Signage-Setup 802-11-wireless.mode ap 802-11-wireless.band bg 802-11-wireless.channel 6 ipv4.method shared ipv4.addresses 10.42.0.1/24 ipv6.method disabled",
+    "sudo nmcli connection modify N-Signage-Setup wifi-sec.key-mgmt wpa-psk",
+    "sudo nmcli connection modify N-Signage-Setup 802-11-wireless-security.proto rsn 802-11-wireless-security.pairwise ccmp 802-11-wireless-security.group ccmp 802-11-wireless-security.pmf disable",
+    "sudo nmcli connection modify N-Signage-Setup wifi-sec.psk 'SET_CUSTOMER_HOTSPOT_PASSWORD'",
+    "sudo nmcli connection up N-Signage-Setup",
+])
+P("Replace <font name='Mono'>SET_CUSTOMER_HOTSPOT_PASSWORD</font> with this customer's hotspot password (8–63 characters). "
+  "<b>Changing the password later:</b> run the <font name='Mono'>wifi-sec.psk</font> line and then "
+  "<font name='Mono'>sudo nmcli connection up N-Signage-Setup</font> — without the second command the running hotspot "
+  "keeps the old password. Show the current one: "
+  "<font name='Mono'>sudo nmcli -s -g 802-11-wireless-security.psk connection show N-Signage-Setup</font>.", small)
+
+story.append(Paragraph("6. SERVICE ENABLEMENT", h1))
+commands([
+    "sudo systemctl daemon-reload",
+    "sudo systemd-analyze verify /etc/systemd/system/n-signage-*.service",
+    "sudo systemctl enable n-signage-api n-signage-cloud n-signage-discovery n-signage-player n-signage-portal-redirect n-signage-v3 n-signage-wifi-fallback",
+    "sudo systemctl enable n-signage-splash.path",
+    "sudo n-signage-kiosk-desktop",
+    "sudo n-signage-splash --force",
+    "sudo reboot",
+])
+P("<font name='Mono'>n-signage-splash --force</font> takes 2–3 minutes on a Pi 3 and ends with "
+  "“Boot animation ready: landscape, rotate 0, 142 frames (holds frame 141)”. Keep the TV connected and switched on "
+  "when the Pi boots, otherwise the animation cannot show (see section 10).", small)
+P("<font name='Mono'>n-signage-upload</font> and <font name='Mono'>n-signage-tunnel</font> are no longer in the list. "
+  "<font name='Mono'>systemd-analyze verify</font> should print nothing.", small)
+
+story.append(Paragraph("6B. UPLOAD FROM ANY NETWORK — INSTALL (after the reboot)", h1))
+P("<b>Step 1 — on the laptop</b> (PowerShell or Terminal, in the folder that holds REV5-files). Replace "
+  "&lt;pi-ip&gt; with the Pi's address; type the Pi password when asked and wait for 100%:")
+commands([f"scp REV5-files/{PKG_NAME} ns@<pi-ip>:/tmp/"])
+P("<b>Step 2 — log in to the Pi</b> (still on the laptop):")
+commands(["ssh ns@<pi-ip>"])
+P("The prompt changes to <font name='Mono'>ns@…:~ $</font>. Everything below runs <b>on the Pi</b>, not in PowerShell.")
+P("<b>Step 3 — on the Pi:</b>")
+commands([
+    "cd /tmp",
+    f"sha256sum {PKG_NAME}",
+    f"tar -xzf {PKG_NAME}",
+    "cd n-signage-rtc-rev5",
+    "sudo ./install-rtc-service.sh",
+    "sudo ./install-rtc-service.sh --status",
+])
+P("The <font name='Mono'>sha256sum</font> line must print the value in section 4C. Expected end of the install (the "
+  "“backed up” line appears only the first time):", small)
+story.append(XPreformatted(escape(
+    "  \u2713 package checksums verified\n"
+    "  ✓ service binary 1.0.1 → /usr/local/bin/n-signage-rtc\n"
+    "  ✓ systemd unit /etc/systemd/system/n-signage-rtc.service\n"
+    "  ✓ previous agent backed up to /home/ns/n-signage/app/cloud_agent.py.pre-rev5.bak\n"
+    "  ✓ cloud agent 2.1-ns4 → /home/ns/n-signage/app/cloud_agent.py\n"
+    "  health: {\"deviceId\": \"…\", \"ok\": true, …, \"state\": \"ready\", \"version\": \"1.0.1\"}\n"
+    "  ✓ n-signage-rtc is running\n"
+    "  ✓ cloud agent restarted").replace("✓", '<font name="Sym">✓</font>'), code))
+P("In the <font name='Mono'>--status</font> output check: <font name='Mono'>\"state\": \"ready\"</font>, "
+  "<font name='Mono'>AGENT_VERSION = '2.1-ns4'</font>, and the network check <b>RESULT</b>. "
+  "<b>GOOD</b> = uploads from other networks will work here. <b>SYMMETRIC NAT</b> or <b>FIREWALL</b> = this network "
+  "blocks hole punching (section 10): same-Wi-Fi upload still works; for remote upload connect the display to another "
+  "network (shop/home broadband or a phone hotspot). Type <font name='Mono'>exit</font> to leave the Pi.")
+
+story.append(Paragraph("7. VERIFICATION COMMANDS (after the reboot)", h1))
+table([
+    ["Command", "Expected result"],
+    ["hostname -I", "The Pi's address on the customer Wi-Fi (plus 10.42.0.1 while the hotspot is up)."],
+    ["nmcli device status", "wlan0 connected; wlan0-ap connected to N-Signage-Setup."],
+    ["systemctl --failed", "0 loaded units listed."],
+    ["systemctl --no-pager --plain --type=service --state=running | grep n-signage",
+     "n-signage-api, -cloud, -discovery, -player, -portal-redirect, -rtc, -v3 running (wifi-fallback is a one-shot and exits)."],
+    ["curl -fsS http://127.0.0.1:5000/api/status", "JSON with \"status\":\"online\" and \"player\":\"running\"."],
+    ["curl -fsS http://127.0.0.1:5000/lan-upload | grep -o 'data-device=\"[0-9a-f]*\"'",
+     "data-device=\"…\" with the same 16 characters as device_identity.json."],
+    ["journalctl -u n-signage-player -n 20 --no-pager", "“Wayland ready”, then “Display layout: landscape (1920x1080)” "
+                                                        "(or portrait). No repeating “Waiting for Wayland display”."],
+    ["journalctl -u n-signage-cloud -n 20 --no-pager", "“cloud agent 2.1-ns4 started”, regular sync, no tracebacks. "
+                                                       "One or two “Temporary failure in name resolution” lines right after "
+                                                       "boot are normal (Wi-Fi not up yet)."],
+    ["systemctl is-active n-signage-rtc", "active"],
+    ["curl -s http://127.0.0.1:5081/health", "JSON with \"state\":\"ready\" and \"version\":\"1.0.1\"."],
+    ["/usr/local/bin/n-signage-rtc nat-check", "RESULT: GOOD for a network that allows uploads from other networks (section 10)."],
+    ["sudo ss -lntup | grep -E ':5000|:5002|:8080|:50500|:5081'", "All five listening; 5081 only on 127.0.0.1 (the remote-upload "
+                                                                  "service's local health page). 8090 is gone since REV3."],
+    ["plymouth-set-default-theme", "n-signage"],
+    ["cat /var/lib/n-signage/splash.state", "v3 auto landscape 0 150 … (portrait 270 for a Vertical TV)."],
+    ["systemctl is-active n-signage-splash.path", "active"],
+    ["grep disable_splash /boot/firmware/config.txt", "disable_splash=1"],
+    ["F=$(ls /home/ns/n-signage/media | head -1); curl -s -o /dev/null -w '%{http_code} %{content_type}\\n' \"http://127.0.0.1:5000/lan-thumb/$F\"",
+     "200 image/jpeg (needs at least one media file)."],
+    ["Power off, power on (TV on)", "Black for about 5 s, the N-Sinages animation, logo, then the media. No rainbow, "
+                                    "text, pointer or wallpaper."],
+], [78 * mm, 100 * mm], mono_first=True)
+
+story.append(Paragraph("8. CUSTOMER WORKFLOW — URL / INPUT ONLY", h1))
+table([
+    ["Step", "What to do"],
+    ["Wi-Fi setup", "Join Wi-Fi <b>N-Signage-Setup</b>, open <font name='Mono'>http://10.42.0.1:5002/wifi</font>, enter the "
+                    "customer's Wi-Fi name and password."],
+    ["Website", "<font name='Mono'>https://software.nsinages.in/</font> — add / claim the display on the Devices page."],
+    ["Upload from any network", "Phone or laptop on <b>any</b> network (mobile data, home, office). Upload page → wait "
+                                "until the display shows <b>“Ready: direct upload from any network”</b> (about 5–15 s) → "
+                                "choose files → Upload. Each file ends with <b>“Checksum verified by the display”</b>, then "
+                                "plays. Keep the page open until it finishes. If it says “Unable to establish a direct "
+                                "connection”, one of the two networks blocks hole punching (section 10): try another network "
+                                "(e.g. phone mobile data) or upload on the same Wi-Fi as the display."],
+    ["Upload (same Wi-Fi)", "On the <b>same Wi-Fi as the display</b> the website may use the local path instead. Upload page → choose files → Upload. "
+               "The browser opens a small “N-Signage upload” window: <b>allow pop-ups</b> for software.nsinages.in if "
+               "asked. It shows “Reading…”, then “Uploading…”, and closes itself when the upload finishes. Files never pass "
+               "through the website. If the display moved to another network (Wi-Fi setup, or a cable plugged in), its "
+               "address changes: check the IP on the Devices page, press Refresh, then upload."],
+    ["TV position", "Devices → Edit → <b>TV position</b>: <b>Horizontal</b> (TV stands normally) or <b>Vertical</b> (TV "
+                    "mounted on its side). Applies to all old and new media within a few seconds; the files themselves "
+                    "are not changed. The boot animation follows from the next boot (rebuilt in about 3 minutes)."],
+    ["Media previews", "Media page, same Wi-Fi as the display. Chrome asks once: “… wants to access other devices on your "
+                       "local network” → <b>Allow</b>. Then the cards show pictures by themselves; click a card for the full "
+                       "picture or video. If it was blocked: click the icon left of the address → Local network access → "
+                       "Allow, or press <b>Load previews</b> (opens the small N-Signage window). Nothing is stored on the website."],
+    ["Vertical upside down?", "Vertical rotates 270° by default. If the TV was turned the other way, the picture is upside down. Fix on the Pi: "
+                              "<font name='Mono'>sudo systemctl edit n-signage-player</font>, add "
+                              "<font name='Mono'>[Service]</font> and "
+                              "<font name='Mono'>Environment=NSIGNAGE_VERTICAL_ROTATION=90</font>, save, then "
+                              "<font name='Mono'>sudo systemctl restart n-signage-player</font>."],
+], [32 * mm, 146 * mm])
+
+story.append(Paragraph("9. PER-DEVICE SECRETS — NEVER COPY BETWEEN PIs", h1))
+table([
+    ["Item", "Where"],
+    ["device_identity.json", "/home/ns/n-signage/data/device_identity.json (section 3)"],
+    ["cloud_secret", "/home/ns/n-signage/data/cloud_secret (created by the cloud agent on first start)"],
+    ["Customer Wi-Fi password", "Saved by the Wi-Fi setup page in NetworkManager"],
+    ["Hotspot password", "N-Signage-Setup profile (section 5)"],
+], [50 * mm, 128 * mm])
+P("REV5 adds no new secret: the remote-upload service signs in with the same <font name='Mono'>cloud_secret</font>. "
+  "REV2's receiver private key, Cloudflare tunnel credential, /etc/n-signage-tunnel.env and Cloudflare API token are no "
+  "longer used.", small)
+
+# ------------------------------------------------------------------ errors
+story.append(PageBreak())
+story.append(Paragraph("10. ERRORS FOUND — CAUSE AND FIX", h1))
+P("Found while installing and testing on the reference Pi (13 and 17–18 Dec 2026). Every fix is already part of the sections above.")
+story.append(Paragraph("Found in REV5 testing (upload from any network)", h2))
+table([
+    ["Error seen", "Cause", "Fix"],
+    ["Upload page: <b>“Unable to establish a direct connection to this display. The network may restrict peer-to-peer "
+     "communication.”</b> Pi log: <font name='Mono'>closed (nat-traversal-failed)</font>.",
+     "One of the two networks blocks hole punching. Measured: college/office Wi-Fi that lets UDP out only to a few ports "
+     "(network check: <b>FIREWALL</b>), or a router that gives a new public port for every destination (<b>SYMMETRIC "
+     "NAT</b>; the log says “SYMMETRIC NAT suspected”). No software can pass these without a relay server.",
+     "Run <font name='Mono'>sudo ./install-rtc-service.sh --status</font> on the Pi. Display on shop/home broadband or a "
+     "phone hotspot (GOOD); upload from mobile data or another home Wi-Fi. Same-Wi-Fi upload always works."],
+    ["Pop-up “This site can't be reached … 172.31.x.x:5000/lan-upload … ERR_CONNECTION_TIMED_OUT” when uploading "
+     "from another network.",
+     "Website 3.3.0 first tried the same-Wi-Fi window although the display was on another network.",
+     "Fixed on the website (3.3.0, 18 Dec): it skips that window when this browser already found the display "
+     "unreachable on its Wi-Fi."],
+    ["PowerShell: <font name='Mono'>The token '&amp;&amp;' is not a valid statement separator</font>.",
+     "The Pi commands were pasted into Windows PowerShell together with ssh.",
+     "Run <font name='Mono'>ssh ns@&lt;pi-ip&gt;</font> first; paste the Pi commands only after the prompt shows "
+     "<font name='Mono'>ns@…</font>, one line at a time (section 6B)."],
+    ["<font name='Mono'>scp</font>: “Could not resolve hostname &lt;pi-ip&gt;” or “No such file or directory”.",
+     "&lt;pi-ip&gt; was not replaced, or the command ran outside the folder that holds REV5-files.",
+     "Use the Pi's address (<font name='Mono'>hostname -I</font> on the Pi or the Devices page); run scp in the folder "
+     "that holds REV5-files."],
+    ["ssh/scp: <font name='Mono'>WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED</font>.",
+     "The Pi was re-flashed (new SD card image), so its key changed.",
+     "On the laptop: <font name='Mono'>ssh-keygen -R &lt;pi-ip&gt;</font>, then connect again."],
+    ["Installer stops: “cloud_secret not found: the cloud agent must have run once”.",
+     "Section 6B was run before the first boot / before the cloud agent started.",
+     "<font name='Mono'>sudo systemctl restart n-signage-cloud</font>, wait 30 s, run the installer again."],
+    ["Upload page never shows “Ready: direct upload from any network”.",
+     "Service not running or not ready, or the Pi has no internet.",
+     "<font name='Mono'>--status</font>: needs <font name='Mono'>\"state\": \"ready\"</font> and agent 2.1-ns4. "
+     "Wait one minute after install (next heartbeat), then refresh the page."],
+    ["Pi log right after boot: <font name='Mono'>poll stopped after 6 failures … lookup software.nsinages.in … "
+     "connection refused</font>.",
+     "Wi-Fi/DNS was not up yet when the service started.",
+     "Nothing to do: the cloud agent wakes the service again when an Upload page is opened."],
+    ["Pi log after moving the display to another Wi-Fi: <font name='Mono'>context deadline exceeded … awaiting "
+     "headers</font>, uploads not picked up for minutes.",
+     "Service 1.0.0 kept reusing connections of the old network.",
+     "Fixed in service 1.0.1 (this package): short timeouts and fresh connections after an error."],
+    ["Installer printed “cloud agent 2.1-ns2” although 2.1-ns4 was installed.",
+     "Display bug in the first installer (read the version from the file's history note).",
+     "Fixed in this package; <font name='Mono'>--status</font> always showed the right version."],
+], [52 * mm, 62 * mm, 64 * mm])
+
+story.append(Paragraph("Found in REV3 (fixed in REV4)", h2))
+table([
+    ["Error seen", "Cause", "Fix in REV4"],
+    ["Power-on shows the Raspberry Pi rainbow square and “Welcome” screen.",
+     "Firmware splash and the default Plymouth theme.",
+     "<font name='Mono'>disable_splash=1</font> in config.txt + theme <font name='Mono'>n-signage</font> "
+     "(<font name='Mono'>n-signage-kiosk-desktop</font>, <font name='Mono'>n-signage-splash</font>)."],
+    ["Lines of white boot text on the TV.", "<font name='Mono'>plymouth.debug</font> (test only) or boot messages in cmdline.txt.",
+     "Kiosk script removes plymouth.debug and adds quiet, splash, loglevel=3, systemd.show_status=false, "
+     "vt.global_cursor_default=0, logo.nologo."],
+    ["Custom animation stuck on the first frame or not shown at all.",
+     "Hand-written theme: Plymouth script has no <font name='Mono'>?:</font>, assignments inside functions need "
+     "<font name='Mono'>global.</font>, all frames loaded at once, theme never set or put in the initramfs.",
+     "<font name='Mono'>n-signage-splash</font> writes a working script, loads one frame at a time and runs "
+     "<font name='Mono'>update-initramfs</font>."],
+    ["Plymouth log: “Could not initialize heads”, “no pixel displays”; text screen instead of the animation.",
+     "TV unplugged or switched off when the Pi booted.", "Connect HDMI and switch the TV on before powering the Pi."],
+    ["Boot image grew to 52 MB; slow start.", "150 full-colour 1080p frames inside the initramfs.",
+     "256-colour frames (same look): 31 MB."],
+    ["Animation looped, faded to black, then black screen before the video.",
+     "The animation ends with a fade; the screen went black when the desktop started.",
+     "Plays once and stops on the logo frame; the desktop shows the same logo until the player starts."],
+    ["Mouse pointer, mountain wallpaper, Trash icon, taskbar seen during boot.", "Raspberry Pi desktop defaults.",
+     "<font name='Mono'>n-signage-kiosk-desktop</font>: invisible pointer, logo instead of wallpaper, no icons, taskbar hidden."],
+    ["Vertical TV: first video upright for a few seconds after boot, then turned.",
+     "Player loaded the playlist before it applied the rotation.",
+     "player.py starts mpv with <font name='Mono'>--video-rotate</font> already set."],
+    ["Website Media page: only icons, no pictures; preview says “Preview is not available”.",
+     "Previews needed the Cloudflare tunnel (removed in REV3).",
+     "Pi <font name='Mono'>/lan-thumb</font> + website loads previews and full files over the same Wi-Fi."],
+    ["Phone: “incorrect password” for N-Signage-Setup although the password is right. Pi log: "
+     "<font name='Mono'>AP-STA-POSSIBLE-PSK-MISMATCH</font>.",
+     "Password changed with <font name='Mono'>nmcli connection modify</font> while the hotspot was running: it kept "
+     "the old one. Some phones also fail on the WPA3/PMF options the Pi 3 offers.",
+     "<font name='Mono'>sudo nmcli connection up N-Signage-Setup</font> after any change; hotspot pinned to WPA2 "
+     "(proto rsn, ccmp, pmf disable) in section 5. On the phone: Forget the network, join again."],
+    ["Upload fails: “Connection to the display was lost during the upload” / “could not start (0% sent after 0 s)”. "
+     "Pi log shows <font name='Mono'>GET /lan-upload</font> but no <font name='Mono'>POST /api/upload</font>; browser: "
+     "<font name='Mono'>net::ERR_ACCESS_DENIED</font>.",
+     "Chrome does not let the Pi's upload window send a file from disk that was chosen on another site "
+     "(software.nsinages.in). Not antivirus, not the network.",
+     "Updated <font name='Mono'>app/lan_upload.py</font> reads the file into memory and uploads the copy. Very large "
+     "videos (hundreds of MB) need enough free memory on the phone / PC."],
+    ["Upload fails after the display joined another network.",
+     "The display's IP changed (Wi-Fi setup page, or Ethernet cable plugged in); the old address no longer answers.",
+     "Same network as the display; Devices page shows the new IP within a minute or two → Refresh → upload again. "
+     "On the Pi: <font name='Mono'>hostname -I</font>."],
+    ["Browser console: “Permission was denied for this request to access the local address space”.",
+     "Chrome's Local Network Access permission not given for the site.",
+     "Allow it (section 8, Media previews), or use <b>Load previews</b>."],
+], [52 * mm, 58 * mm, 68 * mm])
+P("<b>Boot time:</b> about 70 s on a Pi 3B+. The logo stays on screen while Wi-Fi and the desktop start "
+  "(NetworkManager alone takes about 20 s); this is normal.", small)
+
+story.append(Paragraph("Found in REV2 (fixed in REV3)", h2))
+errs = [
+    ["Error seen", "Cause", "Fix in REV3"],
+    ["Player log repeats “Waiting for Wayland display...”; TV stays on the desktop.",
+     "The player runs as <font name='Mono'>ns</font>; the desktop's <font name='Mono'>/run/user/1000</font> is private "
+     "(mode 0700) to the desktop user.",
+     "<font name='Mono'>/usr/local/sbin/n-signage-wayland-acl</font> + player drop-in "
+     "<font name='Mono'>wayland-acl.conf</font>; <font name='Mono'>acl</font> package."],
+    ["<font name='Mono'>dnsmasq.service</font> failed: “address already in use” (port 53).",
+     "NetworkManager's hotspot (ipv4.method shared) starts its own dnsmasq; the system service collides with it.",
+     "<font name='Mono'>sudo systemctl disable --now dnsmasq.service</font> (section 1)."],
+    ["n-signage-discovery and n-signage-cloud crash: device_identity.json not found.",
+     "REV2 never creates the file.", "Section 3 creates it from the Pi serial number."],
+    ["Website upload: “upload address cannot be reached”.",
+     "REV2 uploads needed the Cloudflare tunnel + DNS name; no tunnel is used.",
+     "Same-Wi-Fi upload: <font name='Mono'>app/lan_upload.py</font> + 2 lines in app.py; website sends the file "
+     "directly to the Pi over the local network."],
+    ["Landscape / Portrait choice on the website did nothing on the TV.",
+     "Agent 2.0-ns1 had no orientation support and the player ignored it.",
+     "Agent 2.1-ns2, <font name='Mono'>player/display_layout.py</font>, updated player.py; labels renamed "
+     "Horizontal / Vertical."],
+    ["Hotspot and enable commands did not work when typed from the PDF.",
+     "REV2 printed long lines cut off at the page edge.", "All lines printed in full; long lines wrap with »."],
+    ["Video stuck / stuttering; images fine.",
+     "REV2 player draws every frame in software (<font name='Mono'>--vo=wlshm --hwdec=no</font>): ~330% CPU on a "
+     "Pi 3B+, which then overheats and slows down further.",
+     "player.py uses <font name='Mono'>--vo=gpu,wlshm --gpu-context=wayland</font>: the GPU scales and rotates. "
+     "Measured: 40% CPU, 0 dropped frames (1080p: 116%, 0 dropped)."],
+    ["Vertical picture turned the wrong way.", "Rotation default was 90° (clockwise).",
+     "Default is now 270°. Set NSIGNAGE_VERTICAL_ROTATION=90 for a TV turned the other way (section 8)."],
+    ["<font name='Mono'>systemd-analyze verify</font>: cloudflared “not executable”.",
+     "Tunnel service listed but cloudflared not installed (and not wanted).",
+     "Tunnel service removed from the guide and the enable list."],
+    ["Upload receiver “Device authentication failed” on first boot.",
+     "Receiver started before the cloud agent's first sync.", "Receiver no longer used (same-Wi-Fi upload)."],
+]
+table(errs, [52 * mm, 58 * mm, 68 * mm])
+P("<b>Heat:</b> a Pi 3B+ without a heatsink slows itself down above 60 °C "
+  "(<font name='Mono'>vcgencmd get_throttled</font> shows 0x80008). Fit a heatsink or a small fan in closed TV mounts.", small)
+
+story.append(Paragraph("11. UPGRADE A PI THAT ALREADY RUNS REV4, REV3 OR REV2", h1))
+story.append(Paragraph("From REV4 (upload from any network)", h2))
+P("Nothing else changes on a REV4 Pi. On the laptop, in the folder that holds REV5-files:")
+commands([f"scp REV5-files/{PKG_NAME} ns@<pi-ip>:/tmp/", "ssh ns@<pi-ip>"])
+P("Then on the Pi:")
+commands([
+    "cd /tmp",
+    f"tar -xzf {PKG_NAME}",
+    "cd n-signage-rtc-rev5",
+    "sudo ./install-rtc-service.sh",
+    "sudo ./install-rtc-service.sh --status",
+])
+P("Check <font name='Mono'>\"state\": \"ready\"</font>, agent 2.1-ns4 and the network check (section 6B). To undo: "
+  "<font name='Mono'>sudo ./install-rtc-service.sh --uninstall</font> (restores the previous cloud agent).", small)
+story.append(Paragraph("From REV3", h2))
+P("1. Replace <font name='Mono'>player/player.py</font> and <font name='Mono'>app/lan_upload.py</font> (section 4). "
+  "2. Create the four files and copy the frames of section 4B. 3. Then run, and afterwards do “From REV4”:")
+commands([
+    "sudo apt install -y plymouth plymouth-themes",
+    "sudo chown -R ns:ns /home/ns/n-signage",
+    "sudo chmod 755 /usr/local/sbin/n-signage-splash /usr/local/sbin/n-signage-kiosk-desktop",
+    "sudo systemctl daemon-reload",
+    "sudo systemctl enable --now n-signage-splash.path",
+    "sudo systemctl restart n-signage-api n-signage-player",
+    "sudo n-signage-kiosk-desktop",
+    "sudo n-signage-splash --force",
+    "sudo reboot",
+])
+story.append(Paragraph("From REV2", h2))
+P("Do everything in “From REV3” and “From REV4” as well. 1. Run <font name='Mono'>sudo mkdir -p /etc/systemd/system/n-signage-player.service.d</font>, then replace or create these files from section 4: player/player.py, player/display_layout.py, app/app.py, "
+  "app/lan_upload.py, app/cloud_agent.py, /usr/local/sbin/n-signage-wayland-acl, the player drop-in. "
+  "2. If device_identity.json is missing, run section 3. 3. Then run:")
+commands([
+    "sudo apt install -y acl",
+    "sudo systemctl disable --now dnsmasq.service",
+    "sudo systemctl disable --now n-signage-upload n-signage-tunnel 2>/dev/null; true",
+    "sudo chown -R ns:ns /home/ns/n-signage && sudo chmod 755 /usr/local/sbin/n-signage-wayland-acl",
+    "sudo systemctl daemon-reload",
+    "sudo systemctl restart n-signage-api n-signage-cloud n-signage-player",
+])
+P("Then do “From REV4” and run the checks in section 7.", small)
+
+
+# ------------------------------------------------------------------ page furniture
+def on_page(c, doc):
+    c.saveState()
+    c.setFont("Body", 7.5); c.setFillColor(MUTED)
+    c.drawString(18 * mm, 10 * mm, f"N-Signage • Employee Copy-Paste Guide • {REV} • {DATE}")
+    c.drawRightString(A4[0] - 18 * mm, 10 * mm, str(doc.page))
+    c.setStrokeColor(RULE); c.line(18 * mm, 13.5 * mm, A4[0] - 18 * mm, 13.5 * mm)
+    c.restoreState()
+
+
+os.makedirs(OUT_DIR, exist_ok=True)
+doc = BaseDocTemplate(OUT_PDF, pagesize=A4, leftMargin=16 * mm, rightMargin=16 * mm, topMargin=14 * mm,
+                      bottomMargin=18 * mm, title="N-Signage Employee Copy-Paste Deployment Guide REV5",
+                      author="N-Signage", subject="Raspberry Pi display deployment, revision 5 (upload from any network)")
+frame = Frame(doc.leftMargin, doc.bottomMargin, doc.width, doc.height, id="f")
+doc.addPageTemplates([PageTemplate(id="p", frames=[frame], onPage=on_page)])
+doc.build(story)
+
+# attach every file so it can be saved and copied without retyping
+from pypdf import PdfReader, PdfWriter
+w = PdfWriter(clone_from=OUT_PDF)
+count = 0
+for root, _, names in os.walk(OUT_DIR):
+    if "splash-frames" in root:
+        continue        # 12 MB of pictures: in the folder next to the PDF only
+    for name in sorted(names):
+        if name.endswith(".tar.gz"):
+            continue    # 14 MB package: in the folder next to the PDF only
+        full = os.path.join(root, name)
+        rel = os.path.relpath(full, OUT_DIR).replace(os.sep, "/")
+        label = rel.replace("home/ns/", "").replace("/", "_")
+        with open(full, "rb") as fh:
+            w.add_attachment(label, fh.read())
+        count += 1
+with open(OUT_PDF, "wb") as fh:
+    w.write(fh)
+print("pages", len(PdfReader(OUT_PDF).pages), "files", count)
