@@ -149,7 +149,8 @@ P("<b>Tested end to end</b> on a Raspberry Pi 3B+ running Raspberry Pi OS (Debia
   "(labwc) logged in automatically as the first user (uid 1000). Every command and file below is the exact one running "
   "on that reference Pi (display <font name='Mono'>205b0538eeec019d</font>), which received an image from a phone on a "
   "different network on 18 Dec 2026.")
-P("<b>Pi already on REV4?</b> Only section 11 “From REV4” is needed: copy one file to the Pi and paste a few commands (about 2 minutes).")
+P("<b>Pi already on REV4?</b> Only section 11 “From REV4” is needed: copy three files to the Pi and paste a few commands (about 3 minutes). "
+  "<b>Pi already on the first REV5 print?</b> Only the “Image display time” step in section 11 (about 1 minute).")
 P("<b>How to paste a file:</b> run the <font name='Mono'>sudo nano …</font> line, paste the code, then "
   "<b>Ctrl+O → Enter → Ctrl+X</b>. Long lines are wrapped, never cut off: a line that starts with an orange "
   "<font name='Mono' color='#c2410c'>»</font> continues the line above it — join the two lines and remove the "
@@ -167,6 +168,10 @@ table([
     ["Cloud agent 2.1-ns4", "Tells the website the display can take remote uploads and wakes "
                             "<font name='Mono'>n-signage-rtc</font> when someone opens the Upload page. Installed by the "
                             "package (also printed in section 4)."],
+    ["Image display time", "The time set per image on the website's Media page (“Show for … seconds”) now works on the "
+                           "TV, on every round of the playlist. Before, REV4 Pis ignored it, and the first REV5 player used it "
+                           "only on the first round. Updated <font name='Mono'>player/player.py</font> + new "
+                           "<font name='Mono'>player/durations.lua</font> (section 4)."],
     ["Network check", "<font name='Mono'>sudo ./install-rtc-service.sh --status</font> says whether the display's network "
                       "allows hole punching: <b>GOOD</b>, <b>SYMMETRIC NAT</b> or <b>FIREWALL</b> (section 10)."],
     ["Guide fixes", "REV4's splash <font name='Mono'>scp</font> line used user <font name='Mono'>ns01</font> (now "
@@ -260,13 +265,19 @@ story.append(PageBreak())
 # ------------------------------------------------------------------ 4 source files
 story.append(Paragraph("4. SOURCE FILES — CREATE / OPEN → PASTE THE MATCHING CODE", h1))
 P("Ctrl+O → Enter → Ctrl+X after each file. Tags: <font color='#0f7b3f'><b>[NEW]</b></font> file did not exist in REV2, "
-  "<font color='#b45309'><b>[UPDATED]</b></font> replaces older code (REV5 changes only the cloud agent), [UNCHANGED] same "
+  "<font color='#b45309'><b>[UPDATED]</b></font> replaces older code (REV5 changes the player and the cloud agent), [UNCHANGED] same "
   "as REV2 (repeated so this guide is complete on its own).")
 
-file_section("player/player.py", "/home/ns/n-signage/player/player.py", f"{PI}/player.py", "UPDATED",
-             "<b>REV4:</b> starts mpv already rotated (<font name='Mono'>--video-rotate</font>), so a Vertical TV never shows the first video upright. "
+file_section("player/player.py", "/home/ns/n-signage/player/player.py", f"{REPO}/player.py", "UPDATED",
+             "<b>REV5:</b> starts mpv with <font name='Mono'>durations.lua</font> (next file), so each image is shown for the "
+             "time set on the website. <b>REV4:</b> starts mpv already rotated (<font name='Mono'>--video-rotate</font>), so a Vertical TV never shows the first video upright. "
              "Draws with the GPU (<font name='Mono'>--vo=gpu,wlshm</font>) so video plays smoothly, and adds the TV position (Horizontal / Vertical): reads <font name='Mono'>data/display.json</font> written by "
              "the cloud agent and applies it to mpv live, without restarting playback.")
+file_section("player/durations.lua", "/home/ns/n-signage/player/durations.lua", f"{REPO}/durations.lua", "NEW",
+             "<b>REV5:</b> per-image display time. Each time mpv opens an image (on every round of the playlist) it reads "
+             "<font name='Mono'>data/durations.json</font>, saved by the cloud agent from the website, and shows that image "
+             "for its own time; other images use the default 10 s. A time changed on the website applies the next time the "
+             "image comes up, with no restart. Must sit next to <font name='Mono'>player.py</font>.")
 file_section("player/display_layout.py", "/home/ns/n-signage/player/display_layout.py",
              f"{REPO}/display_layout.py", "NEW",
              "Rotation rules used by the player. If a Vertical TV shows the picture upside down, see section 8.")
@@ -466,6 +477,8 @@ table([
      "data-device=\"…\" with the same 16 characters as device_identity.json."],
     ["journalctl -u n-signage-player -n 20 --no-pager", "“Wayland ready”, then “Display layout: landscape (1920x1080)” "
                                                         "(or portrait). No repeating “Waiting for Wayland display”."],
+    ["journalctl -u n-signage-player -b --no-pager | grep -o 'script=[^ ]*'",
+     "script=/home/ns/n-signage/player/durations.lua (the per-image display time is active)."],
     ["journalctl -u n-signage-cloud -n 20 --no-pager", "“cloud agent 2.1-ns4 started”, regular sync, no tracebacks. "
                                                        "One or two “Temporary failure in name resolution” lines right after "
                                                        "boot are normal (Wi-Fi not up yet)."],
@@ -504,6 +517,9 @@ table([
     ["TV position", "Devices → Edit → <b>TV position</b>: <b>Horizontal</b> (TV stands normally) or <b>Vertical</b> (TV "
                     "mounted on its side). Applies to all old and new media within a few seconds; the files themselves "
                     "are not changed. The boot animation follows from the next boot (rebuilt in about 3 minutes)."],
+    ["Image display time", "Media page → choose the display → under an image, <b>Show for [ ] seconds</b> (1–3600; "
+                           "empty = default 10 s) → Enter. The TV uses it the next time that image comes up (within one "
+                           "round of the playlist), and on every round after that. Videos always play to the end."],
     ["Media previews", "Media page, same Wi-Fi as the display. Chrome asks once: “… wants to access other devices on your "
                        "local network” → <b>Allow</b>. Then the cards show pictures by themselves; click a card for the full "
                        "picture or video. If it was blocked: click the icon left of the address → Local network access → "
@@ -541,6 +557,13 @@ table([
      "NAT</b>; the log says “SYMMETRIC NAT suspected”). No software can pass these without a relay server.",
      "Run <font name='Mono'>sudo ./install-rtc-service.sh --status</font> on the Pi. Display on shop/home broadband or a "
      "phone hotspot (GOOD); upload from mobile data or another home Wi-Fi. Same-Wi-Fi upload always works."],
+    ["Website: an image is set to e.g. 25 s, but the TV shows it for 10 s (or the right time only the first "
+     "time, then 10 s).",
+     "REV4 <font name='Mono'>player.py</font> never read <font name='Mono'>data/durations.json</font>. The first REV5 "
+     "player passed the time as a playlist option, which mpv forgets when the playlist starts over.",
+     "Updated <font name='Mono'>player/player.py</font> + new <font name='Mono'>player/durations.lua</font> (section 4; "
+     "section 11 “Image display time”). Measured on the reference Pi: a 1 s image stayed 1.0–1.1 s on every round, "
+     "the others 10.1 s; a change applied without a restart. Needs cloud agent 2.1-ns3 or newer (REV5 has 2.1-ns4)."],
     ["Pop-up “This site can't be reached … 172.31.x.x:5000/lan-upload … ERR_CONNECTION_TIMED_OUT” when uploading "
      "from another network.",
      "Website 3.3.0 first tried the same-Wi-Fi window although the display was on another network.",
@@ -673,7 +696,7 @@ P("<b>Heat:</b> a Pi 3B+ without a heatsink slows itself down above 60 °C "
 
 story.append(Paragraph("11. UPGRADE A PI THAT ALREADY RUNS REV4, REV3 OR REV2", h1))
 story.append(Paragraph("From REV4 (upload from any network)", h2))
-P("Nothing else changes on a REV4 Pi. On the laptop, in the folder that holds REV5-files:")
+P("Two steps on a REV4 Pi: this package, then “Image display time” below. On the laptop, in the folder that holds REV5-files:")
 commands([f"scp REV5-files/{PKG_NAME} ns@<pi-ip>:/tmp/", "ssh ns@<pi-ip>"])
 P("Then on the Pi:")
 commands([
@@ -684,9 +707,28 @@ commands([
     "sudo ./install-rtc-service.sh --status",
 ])
 P("Check <font name='Mono'>\"state\": \"ready\"</font>, agent 2.1-ns4 and the network check (section 6B). To undo: "
-  "<font name='Mono'>sudo ./install-rtc-service.sh --uninstall</font> (restores the previous cloud agent).", small)
+  "<font name='Mono'>sudo ./install-rtc-service.sh --uninstall</font> (restores the previous cloud agent). "
+  "Then do “Image display time” below.", small)
+story.append(Paragraph("Image display time (REV4, and Pis set up with the first REV5 print)", h2))
+P("On the laptop, in the folder that holds REV5-files:")
+commands([
+    "scp REV5-files/home/ns/n-signage/player/player.py REV5-files/home/ns/n-signage/player/durations.lua ns@<pi-ip>:/tmp/",
+    "ssh ns@<pi-ip>",
+])
+P("Then on the Pi:")
+commands([
+    "cd /home/ns/n-signage/player",
+    "cp -p player.py player.py.bak",
+    "install -m 644 /tmp/player.py player.py",
+    "install -m 644 /tmp/durations.lua durations.lua",
+    "sudo systemctl restart n-signage-player",
+    "sleep 3; journalctl -u n-signage-player -n 20 --no-pager | grep -o 'script=[^ ]*'",
+])
+P("Expected: <font name='Mono'>script=/home/ns/n-signage/player/durations.lua</font>. Test: set one image to 3 s on the "
+  "Media page and watch two rounds. To undo: <font name='Mono'>cp -p player.py.bak player.py</font> and restart the player.", small)
 story.append(Paragraph("From REV3", h2))
-P("1. Replace <font name='Mono'>player/player.py</font> and <font name='Mono'>app/lan_upload.py</font> (section 4). "
+P("1. Replace <font name='Mono'>player/player.py</font> and <font name='Mono'>app/lan_upload.py</font> and create "
+  "<font name='Mono'>player/durations.lua</font> (section 4). "
   "2. Create the four files and copy the frames of section 4B. 3. Then run, and afterwards do “From REV4”:")
 commands([
     "sudo apt install -y plymouth plymouth-themes",
@@ -700,7 +742,7 @@ commands([
     "sudo reboot",
 ])
 story.append(Paragraph("From REV2", h2))
-P("Do everything in “From REV3” and “From REV4” as well. 1. Run <font name='Mono'>sudo mkdir -p /etc/systemd/system/n-signage-player.service.d</font>, then replace or create these files from section 4: player/player.py, player/display_layout.py, app/app.py, "
+P("Do everything in “From REV3” and “From REV4” as well. 1. Run <font name='Mono'>sudo mkdir -p /etc/systemd/system/n-signage-player.service.d</font>, then replace or create these files from section 4: player/player.py, player/durations.lua, player/display_layout.py, app/app.py, "
   "app/lan_upload.py, app/cloud_agent.py, /usr/local/sbin/n-signage-wayland-acl, the player drop-in. "
   "2. If device_identity.json is missing, run section 3. 3. Then run:")
 commands([
