@@ -1,8 +1,12 @@
-"""Per-image display time in N-Signage/mpv-agent/player.py (pure parts; no mpv needed).
+"""Per-image display time on the Pi (N-Signage/mpv-agent/player.py + durations.lua; no mpv needed).
+
+The bug: times were passed as `loadfile` options, which mpv forgets once the playlist loops, so the
+website's time only held on the first pass. Now durations.lua sets a file-local option from an
+on_load hook every time a file opens, and player.py only loads the playlist.
 
     python tests/helpers/test_player_durations.py
 """
-import importlib.util, json, os, sys, tempfile, unittest
+import importlib.util, os, re, sys, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 AGENT_DIR = os.path.join(HERE, '..', '..', 'N-Signage', 'mpv-agent')
@@ -11,68 +15,81 @@ spec = importlib.util.spec_from_file_location('player', os.path.join(AGENT_DIR, 
 player = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(player)
 
+LUA = open(os.path.join(AGENT_DIR, 'durations.lua'), encoding='utf-8').read()
 M = '/home/ns/n-signage/media/'
 
 
-class ReadDurations(unittest.TestCase):
-    def write(self, text):
-        fd, path = tempfile.mkstemp(suffix='.json')
-        with os.fdopen(fd, 'w') as fh:
-            fh.write(text)
-        self.addCleanup(os.remove, path)
-        return path
+class Player(unittest.TestCase):
+    def start_cmd(self):
+        seen = {}
 
-    def test_valid_entries_only(self):
-        p = self.write(json.dumps({'a.png': 25, 'b.png': 0, 'c.png': 3601, 'd.png': '5', 'e.png': True, 'f.png': 2.5, 'g.jpg': 3600}))
-        self.assertEqual(player.read_durations(p), {'a.png': 25, 'g.jpg': 3600})
+        class P:
+            def __init__(self, cmd): seen['cmd'] = cmd
 
-    def test_missing_corrupt_or_wrong_type_is_empty(self):
-        self.assertEqual(player.read_durations('/no/such/file.json'), {})
-        self.assertEqual(player.read_durations(self.write('{oops')), {})
-        self.assertEqual(player.read_durations(self.write('[1, 2]')), {})
+        orig = (player.subprocess.Popen, player.os.path.exists, player.time.sleep)
+        player.subprocess.Popen = P
+        player.os.path.exists = lambda p: True
+        player.time.sleep = lambda s: None
+        try:
+            player.os.remove = lambda p: None
+            player.start_mpv()
+        finally:
+            player.subprocess.Popen, player.os.path.exists, player.time.sleep = orig
+            player.os.remove = os.remove
+        return seen['cmd']
 
+    def test_mpv_gets_the_hook_and_the_durations_file(self):
+        cmd = self.start_cmd()
+        self.assertIn('--script=' + player.DURATIONS_SCRIPT, cmd)
+        self.assertIn('--script-opts=nsdurations-file=' + player.DURATIONS_JSON, cmd)
+        self.assertEqual(os.path.basename(player.DURATIONS_SCRIPT), 'durations.lua')
+        self.assertEqual(os.path.dirname(player.DURATIONS_SCRIPT), os.path.dirname(os.path.abspath(player.__file__)))
+        self.assertIn('--loop-playlist=inf', cmd)
+        self.assertIn('--image-display-duration=' + player.IMAGE_DURATION, cmd)
 
-class Commands(unittest.TestCase):
-    def test_custom_only_for_images_in_playlist(self):
-        files = [M + 'a.png', M + 'clip.mp4', M + 'z.jpg']
-        self.assertEqual(player.custom_durations(files, {'a.png': 25, 'clip.mp4': 9, 'gone.png': 4}), {M + 'a.png': 25})
-
-    def test_load_commands(self):
-        files = [M + 'a.png', M + 'b.png', M + 'clip.mp4']
-        cmds = player.load_commands(files, {M + 'b.png': 30})
-        self.assertEqual(cmds, [
-            {'name': 'loadfile', 'url': M + 'a.png', 'flags': 'replace'},
-            {'name': 'loadfile', 'url': M + 'b.png', 'flags': 'append', 'options': 'image-display-duration=30'},
-            {'name': 'loadfile', 'url': M + 'clip.mp4', 'flags': 'append'},
-        ])
-
-    def test_falls_back_to_loadlist_when_mpv_refuses(self):
-        sent, legacy = [], []
-        player.mpv_send = lambda c: (sent.append(c) or {'error': 'invalid parameter'})
-        player.mpv_command = lambda *a: legacy.append(a)
+    def test_playlist_is_plain_loadlist(self):
+        sent = []
+        orig = (player.mpv_command, player.write_playlist)
+        player.mpv_command = lambda *a: sent.append(a)
         player.write_playlist = lambda files: None
-        player.load_playlist([M + 'a.png', M + 'b.png'], {M + 'a.png': 5})
-        self.assertEqual(len(sent), 1)
-        self.assertEqual(legacy, [('loadlist', player.PLAYLIST, 'replace')])
+        try:
+            player.load_playlist([M + 'a.png', M + 'clip.mp4'])
+        finally:
+            player.mpv_command, player.write_playlist = orig
+        self.assertEqual(sent, [('loadlist', player.PLAYLIST, 'replace')])
 
-    def test_no_custom_times_keeps_old_loadlist(self):
-        sent, legacy = [], []
-        player.mpv_send = lambda c: (sent.append(c) or {'error': 'success'})
-        player.mpv_command = lambda *a: legacy.append(a)
-        player.write_playlist = lambda files: None
-        player.load_playlist([M + 'a.png'], {})
-        self.assertEqual(sent, [])
-        self.assertEqual(legacy, [('loadlist', player.PLAYLIST, 'replace')])
+    def test_no_per_file_loadfile_options_left(self):
+        with open(os.path.join(AGENT_DIR, 'player.py'), encoding='utf-8') as fh:
+            src = fh.read()
+        self.assertNotIn('image-display-duration={custom', src)
+        self.assertNotIn('"options"', src)
 
-    def test_custom_times_sent_per_file(self):
-        sent, legacy = [], []
-        player.mpv_send = lambda c: (sent.append(c) or {'error': 'success'})
-        player.mpv_command = lambda *a: legacy.append(a)
-        player.write_playlist = lambda files: None
-        player.load_playlist([M + 'a.png', M + 'b.png'], {M + 'b.png': 12})
-        self.assertEqual([c['flags'] for c in sent], ['replace', 'append'])
-        self.assertEqual(sent[1]['options'], 'image-display-duration=12')
-        self.assertEqual(legacy, [])
+
+class Hook(unittest.TestCase):
+    """durations.lua: the parts that make it hold on every loop."""
+
+    def test_runs_on_every_file_open(self):
+        self.assertRegex(LUA, r'mp\.add_hook\("on_load",')
+
+    def test_sets_file_local_option(self):
+        # file-local: mpv resets it when the file ends, so images without a time use the default again
+        self.assertIn('file-local-options/image-display-duration', LUA)
+
+    def test_reads_the_file_player_passes(self):
+        self.assertIn('options.read_options(opts, "nsdurations")', LUA)
+        self.assertIn('nsdurations-file=', ' '.join(self_cmd()))
+
+    def test_same_limits_as_agent_and_website(self):
+        self.assertRegex(LUA, r'local MIN, MAX = 1, 3600')
+        self.assertIn('secs ~= math.floor(secs)', LUA)
+
+    def test_videos_skipped(self):
+        exts = set(re.findall(r'(\w+) = true', LUA.split('local VIDEO')[1].split('\n')[0]))
+        self.assertEqual(exts, {e.lstrip('.') for e in player.VIDEO_EXT})
+
+
+def self_cmd():
+    return Player('test_mpv_gets_the_hook_and_the_durations_file').start_cmd()
 
 
 if __name__ == '__main__':
