@@ -85,3 +85,33 @@ test('orientation helpers', () => {
   assert.equal(orientationStatus({ orientation: 'portrait', capabilities: [] }), 'unsupported');
   assert.equal(orientationStatus({ registration: 'saved' }), 'saved');
 });
+
+test('YouTube links: id parsing, link file, names without the video id', async () => {
+  const { youTubeId, youTubeLinkJson, parseYouTubeLink, youTubeFileName, makeYouTubeFile } = await import('../shared/youtube.js');
+  const ID = 'aqz-KE-bpKQ';
+  for (const u of [`https://www.youtube.com/watch?v=${ID}`, `https://youtu.be/${ID}?si=abc`, `youtu.be/${ID}`,
+    `https://m.youtube.com/watch?feature=share&v=${ID}`, `https://www.youtube.com/shorts/${ID}`, `https://www.youtube.com/live/${ID}`,
+    `  https://www.youtube.com/embed/${ID}  `, ID]) {
+    assert.equal(youTubeId(u), ID, u);
+  }
+  for (const u of ['', 'hello', `https://example.com/watch?v=${ID}`, 'https://www.youtube.com/playlist?list=PL1',
+    `https://youtube.com.evil.example/watch?v=${ID}`, `javascript:alert(1)//youtu.be/${ID}`, `https://www.youtube.com/watch?v=${ID}x`]) {
+    assert.equal(youTubeId(u), '', u);
+  }
+  const json = youTubeLinkJson(ID);
+  assert.equal(parseYouTubeLink(json), ID);
+  assert.equal(parseYouTubeLink('{"type":"x"}'), '');
+  // Same check the upload page runs on every file (magic bytes) and the type table
+  assert.equal(checkMediaFile('Promo.yt', 'application/json'), '');
+  assert.equal(mediaTypeOf('Promo.yt').kind, 'youtube');
+  assert.ok(contentMatches('yt', new TextEncoder().encode(json)));
+  assert.ok(!contentMatches('yt', new TextEncoder().encode('{"type":"image","url":"x"}')));
+  // Names: label kept (safe characters), default never carries the id (the cloud logs file names)
+  assert.equal(youTubeFileName('Diwali offer / 50%..', new Date(2026, 11, 18, 9, 5, 7)), 'Diwali offer _ 50_.yt');
+  assert.equal(youTubeFileName('', new Date(2026, 11, 18, 9, 5, 7)), 'YouTube 2026-12-18 09-05-07.yt');
+  assert.equal(safeMediaName('YouTube 2026-12-18 09-05-07.yt'), 'YouTube 2026-12-18 09-05-07.yt');
+  const f = makeYouTubeFile(ID, 'Promo');
+  assert.equal(f.name, 'Promo.yt');
+  assert.ok(!f.name.includes(ID));
+  assert.equal(parseYouTubeLink(await f.text()), ID);
+});

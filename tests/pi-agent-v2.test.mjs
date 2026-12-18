@@ -47,3 +47,10 @@ test('player: per-image display time via the mpv on_load hook (Python)', { timeo
   assert.equal(r.status, 0, `${r.stderr}\n${r.stdout}`.slice(-6000));
   assert.match(r.stderr, /OK/);
 });
+
+// YouTube links: ".yt" upload check (Flask hook), download worker (fake yt-dlp), playlist placement
+test('player: YouTube links are checked, downloaded once and played in place (Python)', { timeout: 120_000, skip: !python && 'Python not installed' }, () => {
+  const r = spawnSync(python, [path.resolve('tests/helpers/test_youtube.py')], { encoding: 'utf8', env: { ...process.env, PYTHONUNBUFFERED: '1' } });
+  assert.equal(r.status, 0, `${r.stderr}\n${r.stdout}`.slice(-6000));
+  assert.match(r.stderr, /OK/);
+});

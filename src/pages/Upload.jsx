@@ -931,6 +931,18 @@ export default function Upload() {
                   ))}
                 </div>
               </div>
+
+              <div>
+                <span className="section-label" style={{ fontSize: '11px', marginBottom: 4 }}>
+                  Links
+                </span>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
+                  <span className="badge badge-info" style={{ fontSize: '11px' }}>YOUTUBE</span>
+                </div>
+                <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: 4, lineHeight: 1.4 }}>
+                  Needs display software with YouTube support and internet on the display.
+                </div>
+              </div>
             </div>
           </div>
         </div>

@@ -40,7 +40,7 @@ var (
 	sha256Rx = regexp.MustCompile(`^[a-f0-9]{64}$`)
 	mimeRx   = regexp.MustCompile(`^[a-z]+/[a-z0-9.+-]{1,60}$`)
 	// what the Pi's media API accepts (shared/mediaTypes.js); the offer's list may narrow it
-	builtinExtensions = []string{"jpg", "jpeg", "png", "gif", "bmp", "webp", "mp4", "m4v", "mov", "mkv", "webm", "avi"}
+	builtinExtensions = []string{"jpg", "jpeg", "png", "gif", "bmp", "webp", "mp4", "m4v", "mov", "mkv", "webm", "avi", "yt"} // yt = YouTube link (small JSON), the Pi downloads the video
 )
 
 type transfer struct {

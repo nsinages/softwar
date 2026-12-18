@@ -20,6 +20,12 @@ MEDIA_EXT = {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp",
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import display_layout  # noqa: E402  (portrait/landscape fitting, same folder)
+try:
+    import youtube  # noqa: E402  (YouTube links: ".yt" files, downloaded and played; same folder)
+except ImportError:
+    youtube = None
+YOUTUBE_DIR = os.path.join(DATA_DIR, "youtube")
+YT_CACHE = None
 DISPLAY_JSON = os.path.join(DATA_DIR, "display.json")
 # Per-image display time chosen on the website ({"<file name>": seconds}), saved by the cloud agent.
 # durations.lua (same folder) reads it each time mpv opens a file, so it also holds on every loop.
@@ -47,17 +53,25 @@ CODEC_CACHE = {}
 
 def scan_media():
     files = []
-    for name in os.listdir(MEDIA_DIR):
+    links = []
+    for name in sorted(os.listdir(MEDIA_DIR)):
         path = os.path.join(MEDIA_DIR, name)
         if not os.path.isfile(path):
             continue
 
         ext = os.path.splitext(name)[1].lower()
+        if ext == ".yt" and YT_CACHE:
+            # YouTube link: play its downloaded video in this file's place (skipped until downloaded)
+            links.append(path)
+            video = YT_CACHE.resolve(path)
+            if video:
+                files.append((name, video))
+            continue
         if ext not in MEDIA_EXT:
             continue
 
         if ext not in VIDEO_EXT:
-            files.append(path)
+            files.append((name, path))
             continue
 
         try:
@@ -83,14 +97,17 @@ def scan_media():
                 CODEC_CACHE[path] = (signature, playable)
 
             if playable:
-                files.append(path)
+                files.append((name, path))
             else:
                 log("Skipping unsupported video: " + name)
 
         except (OSError, subprocess.SubprocessError) as exc:
             log("Skipping unverified video: " + name)
 
-    return sorted(files)
+    if YT_CACHE:
+        YT_CACHE.prune(links)
+    # playlist order = media file names (a YouTube video plays where its ".yt" file sorts)
+    return [path for _, path in sorted(files)]
 
 
 def load_playlist(files):
@@ -195,8 +212,14 @@ def start_mpv():
 
 
 def main():
+    global YT_CACHE
     os.makedirs(MEDIA_DIR, exist_ok=True)
     os.makedirs(DATA_DIR, exist_ok=True)
+    if youtube:
+        YT_CACHE = youtube.Cache(YOUTUBE_DIR, log=log)
+        log(f"YouTube links: yt-dlp {YT_CACHE.ytdlp or 'NOT INSTALLED'}, up to {YT_CACHE.max_height}p")
+    else:
+        log("youtube.py missing: YouTube links are not played")
     wait_for_wayland()
 
     proc = start_mpv()
