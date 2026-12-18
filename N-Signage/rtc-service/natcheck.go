@@ -24,6 +24,7 @@ var natCheckServers = []string{
 	"stun.l.google.com:19302",
 	"stun1.l.google.com:19302",
 	"stun.nextcloud.com:443",
+	"stun.l.google.com:3478", // same server as :19302 on the usual port: tells a port-filtering firewall apart
 }
 
 type natAnswer struct {
@@ -113,6 +114,17 @@ func natCheck() int {
 		return 1
 	case len(ok) == 1:
 		fmt.Println("RESULT: UNKNOWN — only one STUN server answered; cannot compare.")
+		return 1
+	}
+	answered := map[string]bool{}
+	for _, a := range ok {
+		answered[a.server] = true
+	}
+	if answered["stun.l.google.com:3478"] && !answered["stun.l.google.com:19302"] && !answered["stun1.l.google.com:19302"] {
+		fmt.Println("RESULT: FIREWALL — outgoing UDP is allowed only to some ports (the same Google server answers")
+		fmt.Println("        on port 3478 but not on 19302). Hole punching must send UDP to the other side's random")
+		fmt.Println("        port, which this firewall drops. Direct upload from another network cannot work here:")
+		fmt.Println("        connect the display to a different network (home/shop broadband or a phone hotspot).")
 		return 1
 	}
 	ports, ips := map[int]bool{}, map[string]bool{}
