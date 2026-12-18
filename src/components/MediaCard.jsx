@@ -11,6 +11,7 @@ import {
   Eye,
   Loader2,
   Clock,
+  MonitorPlay,
 } from 'lucide-react';
 import { piMediaUrl } from '../api/piApi';
 import { isCloudDevice } from '../api/cloudApi';
@@ -18,10 +19,12 @@ import { getThumbnail, cachedThumbnail } from '../api/thumbApi';
 
 const IMAGE_EXTS = /\.(jpg|jpeg|png|gif|webp)$/i;
 const VIDEO_EXTS = /\.(mp4|m4v|webm|mov)$/i;
+const YOUTUBE_EXT = /\.yt$/i;
 
 function getMediaType(filename) {
   if (IMAGE_EXTS.test(filename)) return 'image';
   if (VIDEO_EXTS.test(filename)) return 'video';
+  if (YOUTUBE_EXT.test(filename)) return 'youtube';
   return 'unknown';
 }
 
@@ -155,7 +158,8 @@ function DurationField({ seconds, onSave, pendingUpdate }) {
 export default function MediaCard({ media, device, isCurrent, onDelete, onPreview, lanPreview, duration, onDurationChange }) {
   const mediaType = getMediaType(media.filename || media.name);
   const filename = media.filename || media.name || 'unknown';
-  const lanUrl = device ? piMediaUrl(device, filename, media) : null;
+  const isYouTube = mediaType === 'youtube';
+  const lanUrl = device && !isYouTube ? piMediaUrl(device, filename, media) : null;
   // lanPreview: small picture made by the display over the same Wi-Fi (images and videos)
   const cloudImage = mediaType === 'image' && isCloudDevice(device) && !lanPreview;
   const thumb = useCloudThumbnail(device, media, cloudImage);
@@ -186,8 +190,10 @@ export default function MediaCard({ media, device, isCurrent, onDelete, onPrevie
           overflow: 'hidden',
           cursor: 'pointer',
         }}
-        onClick={() => onPreview && onPreview(media, previewUrl)}
-        title={cloudImage && thumb.state === 'error' ? thumb.error : 'Click to preview'}
+        onClick={() => !isYouTube && onPreview && onPreview(media, previewUrl)}
+        title={isYouTube
+          ? 'YouTube video. The display downloads the full video once, then plays it in the playlist.'
+          : cloudImage && thumb.state === 'error' ? thumb.error : 'Click to preview'}
       >
         {pictureUrl ? (
           <img
@@ -214,7 +220,9 @@ export default function MediaCard({ media, device, isCurrent, onDelete, onPrevie
             color: 'var(--text-muted)',
           }}
         >
-          {mediaType === 'video' ? (
+          {isYouTube ? (
+            <MonitorPlay size={40} strokeWidth={1.5} style={{ color: '#ff0033' }} />
+          ) : mediaType === 'video' ? (
             <Film size={36} strokeWidth={1.5} />
           ) : cloudImage && thumb.state === 'loading' ? (
             <Loader2 size={26} strokeWidth={1.5} style={{ animation: 'spin 0.8s linear infinite' }} aria-label="Loading preview" />
@@ -297,7 +305,7 @@ export default function MediaCard({ media, device, isCurrent, onDelete, onPrevie
             letterSpacing: '0.04em',
           }}
         >
-          {mediaType.toUpperCase()}
+          {isYouTube ? 'YOUTUBE' : mediaType.toUpperCase()}
         </div>
       </div>
 
@@ -319,7 +327,7 @@ export default function MediaCard({ media, device, isCurrent, onDelete, onPrevie
 
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', display: 'flex', gap: '6px', alignItems: 'center' }}>
-            <span>{formatSize(media.size)}</span>
+            <span>{isYouTube ? 'Link · downloaded by the display' : formatSize(media.size)}</span>
             {media.uploaded_at && (
               <>
                 <span>·</span>
@@ -329,14 +337,16 @@ export default function MediaCard({ media, device, isCurrent, onDelete, onPrevie
           </div>
 
           <div style={{ display: 'flex', gap: '2px' }}>
-            <button
-              className="btn btn-ghost btn-icon btn-sm"
-              onClick={() => onPreview && onPreview(media, previewUrl)}
-              title="Preview file"
-              aria-label="Preview file"
-            >
-              <Eye size={14} />
-            </button>
+            {!isYouTube && (
+              <button
+                className="btn btn-ghost btn-icon btn-sm"
+                onClick={() => onPreview && onPreview(media, previewUrl)}
+                title="Preview file"
+                aria-label="Preview file"
+              >
+                <Eye size={14} />
+              </button>
+            )}
             <button
               className="btn btn-ghost btn-icon btn-sm"
               onClick={() => onDelete && onDelete(media)}

@@ -17,10 +17,14 @@ export const MEDIA_TYPES = {
   mkv: { mime: 'video/x-matroska', kind: 'video' },
   webm: { mime: 'video/webm', kind: 'video' },
   avi: { mime: 'video/x-msvideo', kind: 'video' },
+  // A YouTube link (small JSON file made by the website, see shared/youtube.js). The display
+  // downloads and plays the full video; the link is kept only on the display.
+  yt: { mime: 'application/json', kind: 'youtube' },
 };
 
 export const IMAGE_EXTS = Object.keys(MEDIA_TYPES).filter((e) => MEDIA_TYPES[e].kind === 'image');
 export const VIDEO_EXTS = Object.keys(MEDIA_TYPES).filter((e) => MEDIA_TYPES[e].kind === 'video');
+export const LINK_EXTS = Object.keys(MEDIA_TYPES).filter((e) => MEDIA_TYPES[e].kind === 'youtube');
 
 // MIME types browsers report for these files (some report nothing for mkv/avi)
 const BROWSER_MIMES = new Set([
@@ -85,6 +89,7 @@ export function contentMatches(ext, bytes) {
     case 'mp4': case 'm4v': case 'mov':
       // ISO base media: box type at offset 4 (ftyp, or older QuickTime atoms)
       return ['ftyp', 'moov', 'mdat', 'wide', 'free', 'skip', 'pnot'].includes(ascii(b, 4, 4));
+    case 'yt': return ascii(b, 0, Math.min(b.length, 17)) === '{"type":"youtube"';
     default: return false;
   }
 }

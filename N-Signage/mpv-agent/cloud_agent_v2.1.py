@@ -10,6 +10,9 @@ n-signage-rtc (N-Signage/rtc-service) runs, every sync reports it (`rtc`, docs/W
 §3.1), and when the website says the owner opened the Upload page or an offer waits, the agent wakes
 the service on 127.0.0.1. The agent never handles SDP, keys or media for it. Without the service
 the sync is exactly as before.
+2.1-ns5 adds: YouTube links. The website sends a link as a small ".yt" file; it is listed in the
+media report (so the Media page shows it and can delete it) like any media file. The player
+(youtube.py) downloads and plays the video. The link itself never goes to the cloud.
 """
 import hashlib, http.client, json, logging, os, pwd, re, secrets, shutil, socket, ssl, threading, time, urllib.parse, urllib.request
 from pathlib import Path
@@ -27,8 +30,8 @@ ORIENTATIONS = ('landscape', 'portrait')
 DURATIONS = DATA / 'durations.json'
 DURATION_MIN, DURATION_MAX, MAX_DURATIONS = 1, 3600, 1000
 CLOUD_URL = os.environ.get('NSIGNAGE_CLOUD_URL', 'https://software.nsinages.in').rstrip('/')
-AGENT_VERSION = '2.1-ns4'
-CAPABILITIES = ['sha256', 'range-resume', 'progress', 'storage', 'orientation', 'image-durations']
+AGENT_VERSION = '2.1-ns5'
+CAPABILITIES = ['sha256', 'range-resume', 'progress', 'storage', 'orientation', 'image-durations', 'youtube']
 # REV5 WebRTC upload service: loopback health / wake endpoint (never another host)
 RTC_LOCAL = os.environ.get('NSIGNAGE_RTC_LOCAL', 'http://127.0.0.1:5081').rstrip('/')
 RTC_VERSION_RX = re.compile(r'^[A-Za-z0-9._+-]{1,20}$')
@@ -36,7 +39,7 @@ MAX_BYTES = 500 * 1024 * 1024
 STORAGE_MARGIN = 200 * 1024 * 1024
 POLL = 5
 MAX_BACKOFF = 60
-EXTENSIONS = {'mp4','webm','mov','avi','mkv','m4v','jpg','jpeg','png','gif','bmp','webp'}
+EXTENSIONS = {'mp4','webm','mov','avi','mkv','m4v','jpg','jpeg','png','gif','bmp','webp','yt'}
 VIDEO = {'mp4','webm','mov','avi','mkv','m4v'}
 SAFE_NAME = re.compile(r'[^A-Za-z0-9._ ()-]')
 PUBLIC_HOST = re.compile(r'^[a-z0-9-]+\.public\.blob\.vercel-storage\.com$', re.I)

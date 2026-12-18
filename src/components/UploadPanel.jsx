@@ -9,11 +9,14 @@ import {
   FileText,
   Film,
   Plus,
+  MonitorPlay,
 } from 'lucide-react';
 import { checkMediaFile, mediaTypeOf, MEDIA_TYPES } from '../../shared/mediaTypes';
+import { youTubeId, makeYouTubeFile, parseYouTubeLink, youTubeThumb } from '../../shared/youtube';
 import { getSettings } from '../data/store';
 
-const ACCEPT = Object.keys(MEDIA_TYPES).map((e) => `.${e}`).join(',');
+// Files picked from disk: photos and videos. YouTube links (.yt) are made by the link box below.
+const ACCEPT = Object.keys(MEDIA_TYPES).filter((e) => MEDIA_TYPES[e].kind !== 'youtube').map((e) => `.${e}`).join(',');
 export const MAX_FILES = 20;
 
 const sameFile = (a, b) => a.name === b.name && a.size === b.size && a.lastModified === b.lastModified;
@@ -44,6 +47,20 @@ export default function UploadPanel({ files = [], onFilesChange, disabled = fals
     }
     setErrors(msgs);
     onFilesChange(next);
+  }
+
+  // A YouTube link becomes a tiny ".yt" file; it is sent like any other file and kept only on the display
+  function addYouTube(link, label) {
+    if (disabled) return 'Wait for the current upload to finish.';
+    const id = youTubeId(link);
+    if (!id) return 'Paste the link of one YouTube video (for example https://www.youtube.com/watch?v=… or https://youtu.be/…).';
+    if (files.length >= MAX_FILES) return `Only ${MAX_FILES} items can be uploaded at once.`;
+    const file = makeYouTubeFile(id, label);
+    if (files.some((f) => f.name === file.name)) return `"${file.name}" is already in the list. Give this video another name.`;
+    file.youTubeId = id; // for the tile picture only
+    setErrors([]);
+    onFilesChange([...files, file]);
+    return '';
   }
 
   function removeAt(i) {
@@ -160,6 +177,7 @@ export default function UploadPanel({ files = [], onFilesChange, disabled = fals
 
         {input}
         {errorBox}
+        <YouTubeLinkBox onAdd={addYouTube} disabled={disabled || files.length >= MAX_FILES} />
       </div>
     );
   }
@@ -188,13 +206,89 @@ export default function UploadPanel({ files = [], onFilesChange, disabled = fals
       </div>
       {input}
       {errorBox}
+      <YouTubeLinkBox onAdd={addYouTube} disabled={disabled} />
     </div>
+  );
+}
+
+function YouTubeLinkBox({ onAdd, disabled }) {
+  const [link, setLink] = useState('');
+  const [label, setLabel] = useState('');
+  const [error, setError] = useState('');
+
+  function submit(e) {
+    e.preventDefault();
+    const err = onAdd(link, label);
+    setError(err);
+    if (!err) { setLink(''); setLabel(''); }
+  }
+
+  return (
+    <form
+      onSubmit={submit}
+      style={{
+        marginTop: 'var(--space-3)',
+        border: '1px solid var(--border)',
+        borderRadius: 'var(--radius-md)',
+        background: 'var(--bg-elevated)',
+        padding: '12px 14px',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 8,
+      }}
+    >
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 'var(--text-sm)', fontWeight: 'var(--weight-semibold)', color: 'var(--text-primary)' }}>
+        <MonitorPlay size={16} style={{ color: '#ff0033' }} />
+        Play a YouTube video
+      </div>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <input
+          className="form-input"
+          type="url"
+          inputMode="url"
+          placeholder="Paste YouTube link: https://www.youtube.com/watch?v=…"
+          value={link}
+          disabled={disabled}
+          onChange={(e) => { setLink(e.target.value); setError(''); }}
+          style={{ flex: '2 1 240px', minWidth: 0 }}
+          aria-label="YouTube link"
+        />
+        <input
+          className="form-input"
+          type="text"
+          placeholder="Name (optional)"
+          value={label}
+          maxLength={100}
+          disabled={disabled}
+          onChange={(e) => setLabel(e.target.value)}
+          style={{ flex: '1 1 140px', minWidth: 0 }}
+          aria-label="Name for this video"
+        />
+        <button type="submit" className="btn btn-secondary btn-sm" disabled={disabled || !link.trim()}>
+          <Plus size={14} /> Add video
+        </button>
+      </div>
+      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', lineHeight: 1.45 }}>
+        The link is sent to the display only (not saved on our servers). The display downloads the full
+        video once over its internet connection, then plays it in the playlist like any other video.
+      </div>
+      {error && <div style={{ fontSize: 'var(--text-xs)', color: 'var(--danger)' }}>{error}</div>}
+    </form>
   );
 }
 
 function FileTile({ file, onRemove, disabled }) {
   const kind = mediaTypeOf(file.name)?.kind;
   const [url, setUrl] = useState('');
+  const [ytId, setYtId] = useState(file.youTubeId || '');
+
+  // A YouTube tile shows the video's picture (read back from the link file when needed)
+  useEffect(() => {
+    if (kind !== 'youtube' || file.youTubeId) return undefined;
+    let live = true;
+    file.text().then((t) => { if (live) setYtId(parseYouTubeLink(t)); }, () => {});
+    return () => { live = false; };
+  }, [file, kind]);
 
   // One object URL per file, released when the tile goes away
   useEffect(() => {
@@ -222,7 +316,17 @@ function FileTile({ file, onRemove, disabled }) {
       {kind === 'video' && url && (
         <video src={url} muted preload="metadata" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
       )}
-      {kind !== 'image' && kind !== 'video' && (
+      {kind === 'youtube' && (
+        <div style={{ position: 'relative', width: '100%', height: '100%' }}>
+          {ytId && (
+            <img src={youTubeThumb(ytId)} alt="" referrerPolicy="no-referrer"
+              onError={(e) => { e.currentTarget.style.display = 'none'; }}
+              style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+          )}
+          <MonitorPlay size={26} style={{ position: 'absolute', left: '50%', top: '42%', transform: 'translate(-50%, -50%)', color: '#ff0033', filter: 'drop-shadow(0 1px 2px #000)' }} />
+        </div>
+      )}
+      {kind !== 'image' && kind !== 'video' && kind !== 'youtube' && (
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: 'var(--text-muted)' }}>
           <FileText size={28} />
         </div>

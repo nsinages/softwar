@@ -45,6 +45,7 @@ ALLOWED_ORIGINS = (
 DEVICE_RX = re.compile(r'^[0-9a-f]{16}$')
 MEDIA_DIR = Path('/home/ns/n-signage/media')
 THUMB_DIR = Path('/home/ns/n-signage/data/thumbs')
+YOUTUBE_DIR = Path('/home/ns/n-signage/data/youtube')
 THUMB_SIZE = 480                    # longest side, pixels
 THUMB_KEEP_DAYS = 30
 VIDEO_EXT = {'.mp4', '.m4v', '.mov', '.mkv', '.webm', '.avi'}
@@ -300,12 +301,27 @@ def _prune_thumbs():
             pass
 
 
+def _youtube_video(link):
+    """Downloaded video of a YouTube link file (.yt), or None while it is not downloaded yet."""
+    try:
+        import youtube   # same folder (app/youtube.py), optional
+    except ImportError:
+        return None
+    vid = youtube.read_link(str(link))
+    video = YOUTUBE_DIR / f'{vid}.mp4' if vid else None
+    return video if video and video.is_file() else None
+
+
 def thumbnail(name):
     """Path of a cached JPEG preview of media file `name`, made on first use; None if impossible."""
     if not name or '/' in name or '\\' in name or name.startswith('.'):
         return None
     src = MEDIA_DIR / name
     ext = src.suffix.lower()
+    if ext == '.yt' and src.is_file():       # YouTube link: preview of its downloaded video
+        src, ext = _youtube_video(src), '.mp4'
+        if src is None:
+            return None
     if ext not in VIDEO_EXT | IMAGE_EXT or not src.is_file():
         return None
     st = src.stat()

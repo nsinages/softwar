@@ -20,7 +20,7 @@ import crypto from 'node:crypto';
 import { httpError, isOnline, sha256, deviceFromRow } from './cloud.js';
 import { setContext, ms } from './db.js';
 import { MAX_FILE_BYTES, RTC_PROTOCOL, proofInput } from '../../shared/rtcFrames.js';
-import { IMAGE_EXTS, VIDEO_EXTS } from '../../shared/mediaTypes.js';
+import { IMAGE_EXTS, VIDEO_EXTS, LINK_EXTS } from '../../shared/mediaTypes.js';
 
 // ---- Configuration (environment) ---------------------------------------------------
 
@@ -215,7 +215,7 @@ function effectiveState(r, now = Date.now()) {
 }
 
 const limitsOf = (r) => ({
-  maxFileBytes: Number(r.max_file_bytes), maxFiles: r.max_files, extensions: [...IMAGE_EXTS, ...VIDEO_EXTS],
+  maxFileBytes: Number(r.max_file_bytes), maxFiles: r.max_files, extensions: [...IMAGE_EXTS, ...VIDEO_EXTS, ...LINK_EXTS],
 });
 
 /** What the owner's browser sees. The answer SDP only while it is usable. */

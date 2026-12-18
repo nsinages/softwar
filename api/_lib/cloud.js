@@ -38,7 +38,7 @@ export const DEVICE_ID_RX = /^[a-f0-9]{16}$/;
 export const SAVED_ID_RX = /^saved_[a-f0-9]{24}$/;
 const HOSTNAME_RX = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/i;
 const IPV4_RX = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
-export const MEDIA_NAME_RX = /^[A-Za-z0-9][A-Za-z0-9._ ()-]{0,200}\.(jpg|jpeg|png|gif|webp|bmp|mp4|m4v|webm|mov|avi|mkv)$/i;
+export const MEDIA_NAME_RX = /^[A-Za-z0-9][A-Za-z0-9._ ()-]{0,200}\.(jpg|jpeg|png|gif|webp|bmp|mp4|m4v|webm|mov|avi|mkv|yt)$/i; // yt = YouTube link file
 
 export const sha256 = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
 export const randomToken = () => crypto.randomBytes(32).toString('base64url');
@@ -270,7 +270,7 @@ export function hasCapability(device, name) {
 }
 
 // Capabilities a Pi agent may announce (protocol 2+). Unknown values are dropped.
-export const KNOWN_CAPABILITIES = ['sha256', 'range-resume', 'private-blob', 'pairing', 'progress', 'storage', 'orientation', 'image-durations'];
+export const KNOWN_CAPABILITIES = ['sha256', 'range-resume', 'private-blob', 'pairing', 'progress', 'storage', 'orientation', 'image-durations', 'youtube'];
 
 // ---- Validation of what a Pi reports ----------------------------------------
 
