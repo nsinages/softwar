@@ -1,4 +1,4 @@
-"""Build the N-Signage employee deployment guide (PDF + plain source files + the REV5 package).
+"""Build the N-Signage employee deployment guide (PDF + plain source files + the remote-upload package + the YouTube folder).
 
 python scripts/build-pi-guide.py <pi-files> <mpv-agent> <out.pdf> <out-dir> <boot-splash> <frames> <rtc-package.tar.gz> <rtc-service>
   pi-files     flat copies of the reference Pi's files (player.py, v3_app.py, app.py, ...)
@@ -25,7 +25,8 @@ RTC_PKG = sys.argv[7]     # the REV5 remote-upload package (tar.gz)
 RTC_SRC = sys.argv[8]     # repo N-Signage/rtc-service (unit + installer, printed for reference)
 PKG_NAME = os.path.basename(RTC_PKG)
 PKG_SHA = hashlib.sha256(open(RTC_PKG, "rb").read()).hexdigest()
-REV, DATE = "REV5", "18 Dec 2026"
+REV, DATE = "REV6", "18 Dec 2026"
+FILES = "REV6-files"   # folder next to the PDF
 
 F = "C:/Windows/Fonts/"
 pdfmetrics.registerFont(TTFont("Body", F + "arial.ttf"))
@@ -143,21 +144,44 @@ def table(rows, widths, header=True, mono_first=False):
 # ------------------------------------------------------------------ cover
 story.append(Paragraph("N-SIGNAGE", ParagraphStyle("t0", parent=h1, fontSize=24, leading=28, spaceBefore=0)))
 story.append(Paragraph("EMPLOYEE COPY-PASTE DEPLOYMENT GUIDE", ParagraphStyle("t1", parent=h1, fontSize=15, textColor=INK)))
-P("V2 + V3 + Same-Wi-Fi Upload + Boot Screen + <b>Upload From Any Network</b> &nbsp;•&nbsp; <b>REVISION 5</b> &nbsp;•&nbsp; 18 DEC 2026 &nbsp;•&nbsp; replaces REV4", small)
+P("V2 + V3 + Same-Wi-Fi Upload + Boot Screen + Upload From Any Network + <b>YouTube Videos</b> &nbsp;•&nbsp; <b>REVISION 6</b> &nbsp;•&nbsp; 18 DEC 2026 &nbsp;•&nbsp; replaces REV5", small)
 story.append(Spacer(1, 6))
 P("<b>Tested end to end</b> on a Raspberry Pi 3B+ running Raspberry Pi OS (Debian 13 trixie, 64-bit) with the desktop "
   "(labwc) logged in automatically as the first user (uid 1000). Every command and file below is the exact one running "
   "on that reference Pi (display <font name='Mono'>205b0538eeec019d</font>), which received an image from a phone on a "
-  "different network on 18 Dec 2026.")
-P("<b>Pi already on REV4?</b> Only section 11 “From REV4” is needed: copy three files to the Pi and paste a few commands (about 3 minutes). "
-  "<b>Pi already on the first REV5 print?</b> Only the “Image display time” step in section 11 (about 1 minute).")
+  "different network and downloaded and played a full YouTube video on 18 Dec 2026.")
+P("<b>Pi already on REV5?</b> Only section 11 “From REV5” is needed: copy one folder to the Pi and run one command "
+  "(about 5 minutes). <b>Pi on REV4?</b> Section 11 “From REV4”, then “From REV5”.")
 P("<b>How to paste a file:</b> run the <font name='Mono'>sudo nano …</font> line, paste the code, then "
   "<b>Ctrl+O → Enter → Ctrl+X</b>. Long lines are wrapped, never cut off: a line that starts with an orange "
   "<font name='Mono' color='#c2410c'>»</font> continues the line above it — join the two lines and remove the "
   "<font name='Mono' color='#c2410c'>»</font>. To avoid that, copy the files instead: every file is also attached to "
-  "this PDF (paperclip / attachments panel) and saved next to it in the <font name='Mono'>REV5-files</font> folder (same folder layout as on the Pi).")
+  "this PDF (paperclip / attachments panel) and saved next to it in the <font name='Mono'>REV6-files</font> folder (same folder layout as on the Pi).")
 
-story.append(Paragraph("New in REV5", h2))
+story.append(Paragraph("New in REV6", h2))
+table([
+    ["Area", "REV6 change"],
+    ["YouTube videos", "On the website's Upload page, <b>Play a YouTube video</b>: paste a YouTube link and send it like a "
+                       "photo. The display downloads the <b>full video</b> (H.264, up to 720p on a Pi 3, 1080p on a Pi 4/5) "
+                       "and plays it in the playlist where the link sorts. The link is saved <b>only on the Pi</b> (a small "
+                       "<font name='Mono'>.yt</font> file in the media folder); the website's database never stores the "
+                       "link or the video. Deleting it on the Media page also deletes the downloaded video. New "
+                       "<font name='Mono'>youtube.py</font>, installed with one command (section 6C)."],
+    ["Pi files", "<font name='Mono'>app/app.py</font> accepts <font name='Mono'>.yt</font> files and lets "
+                 "<font name='Mono'>youtube.py</font> check them; <font name='Mono'>player/player.py</font> plays the "
+                 "downloaded video; <font name='Mono'>app/lan_upload.py</font> shows its preview picture; cloud agent "
+                 "<b>2.1-ns5</b> lists the links on the Media page (section 4)."],
+    ["Download tool", "A current <font name='Mono'>yt-dlp</font> in the API's Python environment (the Raspberry Pi OS "
+                      "package is too old for YouTube) and a weekly timer <font name='Mono'>n-signage-ytdlp-update</font> "
+                      "that keeps it current."],
+    ["Remote upload 1.0.2", "<font name='Mono'>n-signage-rtc</font> 1.0.2 also accepts YouTube links sent from another "
+                            "network. New package <font name='Mono'>" + PKG_NAME + "</font> (section 4C)."],
+    ["Code fixes", "Cloud agent header said <font name='Mono'>2.1-ns2</font> although the file was a newer version (now "
+                   "states 2.1-ns5); section 7 expected service 1.0.1 and agent 2.1-ns4 (now 1.0.2 and 2.1-ns5); the cover "
+                   "said “copy three files” for a REV4 upgrade (it is one package and two files)."],
+], [32 * mm, 146 * mm])
+
+story.append(Paragraph("Included from REV5", h2))
 table([
     ["Area", "REV5 change"],
     ["Upload from any network", "Images and videos can now be uploaded to a display that is on a <b>different network</b> "
@@ -265,10 +289,13 @@ story.append(PageBreak())
 # ------------------------------------------------------------------ 4 source files
 story.append(Paragraph("4. SOURCE FILES — CREATE / OPEN → PASTE THE MATCHING CODE", h1))
 P("Ctrl+O → Enter → Ctrl+X after each file. Tags: <font color='#0f7b3f'><b>[NEW]</b></font> file did not exist in REV2, "
-  "<font color='#b45309'><b>[UPDATED]</b></font> replaces older code (REV5 changes the player and the cloud agent), [UNCHANGED] same "
+  "<font color='#b45309'><b>[UPDATED]</b></font> replaces older code (REV6 changes the player, app.py, lan_upload.py and the cloud agent, and adds youtube.py), [UNCHANGED] same "
   "as REV2 (repeated so this guide is complete on its own).")
 
 file_section("player/player.py", "/home/ns/n-signage/player/player.py", f"{REPO}/player.py", "UPDATED",
+             "<b>REV6:</b> plays YouTube videos: a <font name='Mono'>.yt</font> link file in the media folder is replaced in the "
+             "playlist by its downloaded video (from <font name='Mono'>data/youtube</font>) once the download is finished; "
+             "until then it is skipped. Needs <font name='Mono'>player/youtube.py</font> next to it. "
              "<b>REV5:</b> starts mpv with <font name='Mono'>durations.lua</font> (next file), so each image is shown for the "
              "time set on the website. <b>REV4:</b> starts mpv already rotated (<font name='Mono'>--video-rotate</font>), so a Vertical TV never shows the first video upright. "
              "Draws with the GPU (<font name='Mono'>--vo=gpu,wlshm</font>) so video plays smoothly, and adds the TV position (Horizontal / Vertical): reads <font name='Mono'>data/display.json</font> written by "
@@ -281,6 +308,18 @@ file_section("player/durations.lua", "/home/ns/n-signage/player/durations.lua", 
 file_section("player/display_layout.py", "/home/ns/n-signage/player/display_layout.py",
              f"{REPO}/display_layout.py", "NEW",
              "Rotation rules used by the player. If a Vertical TV shows the picture upside down, see section 8.")
+file_section("youtube.py (two copies: app/ and player/)", "/home/ns/n-signage/player/youtube.py", f"{REPO}/youtube.py", "NEW",
+             "<b>REV6:</b> YouTube links. The SAME file goes in two places: <font name='Mono'>/home/ns/n-signage/player/youtube.py</font> "
+             "(the player downloads and plays the video) and <font name='Mono'>/home/ns/n-signage/app/youtube.py</font> (the API "
+             "checks every uploaded <font name='Mono'>.yt</font> link before it is saved). After pasting it once, copy it: "
+             "<font name='Mono'>sudo cp /home/ns/n-signage/player/youtube.py /home/ns/n-signage/app/youtube.py</font>. "
+             "Downloads one video at a time with yt-dlp (installed in section 6C), keeps 1 GB free on the SD card and retries "
+             "a failed download after 2 min, 10 min, 30 min, 1 h, 3 h, then every 6 h.")
+_yt = open(f"{REPO}/youtube.py", encoding="utf-8").read().replace("\r\n", "\n")
+_dest = os.path.join(OUT_DIR, "home", "ns", "n-signage", "app", "youtube.py")
+os.makedirs(os.path.dirname(_dest), exist_ok=True)
+with open(_dest, "w", encoding="utf-8", newline="\n") as _fh:
+    _fh.write(_yt)
 file_section("V3 Wi-Fi app.py", "/home/ns/n-signage-v3/app.py", f"{PI}/v3_app.py", "UNCHANGED")
 file_section("V3 portal_redirect.py", "/home/ns/n-signage-v3/portal_redirect.py", f"{PI}/portal_redirect.py", "UNCHANGED")
 file_section("wifi_fallback.sh", "/home/ns/n-signage-v3/wifi_fallback.sh", f"{PI}/wifi_fallback.sh", "UNCHANGED")
@@ -288,21 +327,27 @@ file_section("discovery_server.py", "/home/ns/n-signage/discovery/discovery_serv
              f"{PI}/discovery_server.py", "UNCHANGED")
 file_section("n-signage-portal.nft", "/etc/n-signage-portal.nft", f"{PI}/portal.nft", "UNCHANGED")
 file_section("V2 API app.py", "/home/ns/n-signage/app/app.py", f"{PI}/app.py", "UPDATED",
-             "Only change: the two <font name='Mono'>lan_upload</font> lines right after "
-             "<font name='Mono'>STARTED = …</font>. They add the same-Wi-Fi upload page.")
+             "<b>REV6:</b> <font name='Mono'>\".yt\"</font> added to <font name='Mono'>MEDIA_EXT</font> and the two "
+             "<font name='Mono'>youtube</font> lines after the <font name='Mono'>lan_upload</font> lines (they check each "
+             "YouTube link before it is saved). <b>REV3:</b> the two <font name='Mono'>lan_upload</font> lines right after "
+             "<font name='Mono'>STARTED = …</font> add the same-Wi-Fi upload page. Section 6C makes the REV6 change by itself "
+             "on a Pi that has the older app.py.")
 file_section("app/lan_upload.py", "/home/ns/n-signage/app/lan_upload.py", f"{REPO}/lan_upload.py", "UPDATED",
              "Small page at <font name='Mono'>http://&lt;pi-ip&gt;:5000/lan-upload</font>. The website opens it in a "
              "pop-up and hands it the chosen file; it only accepts files from software.nsinages.in and checks that "
-             "the Pi is the one the user picked. <b>REV4:</b> also <font name='Mono'>/lan-thumb/&lt;file&gt;</font> — a "
+             "the Pi is the one the user picked. <b>REV6:</b> the preview of a YouTube link is the first frame of its "
+             "downloaded video. <b>REV4:</b> also <font name='Mono'>/lan-thumb/&lt;file&gt;</font> — a "
              "small JPEG of each image / video frame, made with ffmpeg and cached in "
              "<font name='Mono'>data/thumbs</font> — and full-file previews for the website's Media page. It copies each "
              "file into memory before uploading it (Chrome blocks sending the picked file directly).")
-file_section("Cloud Agent cloud_agent.py (2.1-ns4)", "/home/ns/n-signage/app/cloud_agent.py",
+file_section("Cloud Agent cloud_agent.py (2.1-ns5)", "/home/ns/n-signage/app/cloud_agent.py",
              f"{PI}/cloud_agent.py", "UPDATED",
-             "<b>REV5:</b> 2.1-ns4 (replaces 2.1-ns2). Reports the remote-upload service to the website and wakes it when "
+             "<b>REV6:</b> 2.1-ns5 (replaces 2.1-ns4): lists YouTube links (<font name='Mono'>.yt</font>) with the media, so "
+             "the website's Media page shows them and can delete them; reports the capability "
+             "<font name='Mono'>youtube</font>. <b>REV5:</b> reports the remote-upload service to the website and wakes it when "
              "someone opens the Upload page; also saves the TV position (<font name='Mono'>data/display.json</font>) and "
              "the per-image times (<font name='Mono'>data/durations.json</font>) and reports storage. The REV5 package "
-             "(section 6B) installs this same file by itself, so pasting it here is optional.")
+             "(section 6B) and the YouTube installer (section 6C) install this same file by itself, so pasting it here is optional.")
 file_section("Wayland access script", "/usr/local/sbin/n-signage-wayland-acl", f"{PI}/acl.sh", "NEW",
              "The desktop session (uid 1000) keeps <font name='Mono'>/run/user/1000</font> private, so the player "
              "user <font name='Mono'>ns</font> could never open the display. If the desktop user is not uid 1000 "
@@ -333,11 +378,11 @@ P("Replaces the Raspberry Pi boot screens with the N-Sinages animation, turned t
   "(about 3 minutes, shown from the next boot).")
 story.append(Paragraph("Animation frames — copy, do not type", h2))
 P("150 pictures <font name='Mono'>frame-000.png … frame-149.png</font> (12 MB), 10 per second. They are in "
-  "<font name='Mono'>REV5-files/usr/share/n-signage/splash-frames</font> next to this PDF (not attached to the PDF: too "
-  "big). From the laptop, in the folder that holds REV5-files (replace &lt;pi-ip&gt; with the Pi's address, "
+  "<font name='Mono'>REV6-files/usr/share/n-signage/splash-frames</font> next to this PDF (not attached to the PDF: too "
+  "big). From the laptop, in the folder that holds REV6-files (replace &lt;pi-ip&gt; with the Pi's address, "
   "<font name='Mono'>hostname -I</font> on the Pi):")
 commands([
-    "scp -r REV5-files/usr/share/n-signage/splash-frames ns@<pi-ip>:/tmp/",
+    "scp -r REV6-files/usr/share/n-signage/splash-frames ns@<pi-ip>:/tmp/",
 ])
 P("Then on the Pi:")
 commands([
@@ -375,8 +420,8 @@ P("How it works: when the customer opens the Upload page, the website tells the 
   "<font name='Mono'>/api/upload</font> as a same-Wi-Fi upload. Nothing listens on a public port; the display only makes "
   "outgoing connections. Same-Wi-Fi upload keeps working exactly as before.")
 story.append(Paragraph("The package — copy, do not type", h2))
-P(f"<font name='Mono'>{PKG_NAME}</font> (14 MB) is in <font name='Mono'>REV5-files</font> next to this PDF. It contains "
-  "the service program for every Pi (64-bit and 32-bit Raspberry Pi OS), the systemd unit, cloud agent 2.1-ns4, the "
+P(f"<font name='Mono'>{PKG_NAME}</font> (14 MB) is in <font name='Mono'>REV6-files</font> next to this PDF. It contains "
+  "the service program 1.0.2 for every Pi (64-bit and 32-bit Raspberry Pi OS), the systemd unit, cloud agent 2.1-ns5, the "
   "installer and checksums. The installer checks the checksums, picks the right program for the Pi, backs up the old "
   "cloud agent and starts everything. It is installed in section 6B, after the first boot (it needs the "
   "<font name='Mono'>cloud_secret</font> that the cloud agent creates on its first start).")
@@ -393,6 +438,45 @@ file_section("install-rtc-service.sh", "inside the package — run it, do not pa
              "<font name='Mono'>--status</font> shows health, versions, the network check and the log, "
              "<font name='Mono'>--uninstall</font> removes it and restores the previous cloud agent.", nano=False, copy=False)
 shutil.copyfile(RTC_PKG, os.path.join(OUT_DIR, PKG_NAME))
+
+# ------------------------------------------------------------------ 4D YouTube videos (REV6)
+story.append(PageBreak())
+story.append(Paragraph("4D. YOUTUBE VIDEOS (REV6)", h1))
+P("How it works: on the Upload page the customer pastes a YouTube link. The website puts the link in a tiny file "
+  "(<font name='Mono'>YouTube &lt;date time&gt;.yt</font>, under 1 KB) and sends it to the display like a photo — over the same "
+  "Wi-Fi or from any network (section 4C). The display checks the link, saves the file in its media folder and downloads "
+  "the <b>whole video</b> in the background with <font name='Mono'>yt-dlp</font> into "
+  "<font name='Mono'>/home/ns/n-signage/data/youtube/&lt;video id&gt;.mp4</font>. When the download is finished, the video "
+  "plays in the playlist where the link file sorts, and keeps playing offline. The website's database never sees the link "
+  "or the video, only the file name. Deleting the link on the Media page deletes the downloaded video too.")
+table([
+    ["Item", "Value"],
+    ["Display needs", "Internet (to download), at least 1 GB free on the SD card, a current yt-dlp (installed in section 6C)."],
+    ["Quality", "H.264 MP4 (the only codec the player plays) up to 720p on a Pi 3 / 2 / Zero, 1080p on a Pi 4 / 5. "
+                "Change with <font name='Mono'>Environment=NSIGNAGE_YT_MAX_HEIGHT=480</font> in the player service. "
+                "A video without an H.264 version is converted on the Pi (slow)."],
+    ["Speed (measured)", "10-minute 720p video, 41 MB: downloaded in 72 s on a Pi 3B+, then played."],
+    ["Not accepted", "Playlists, channels, live streams, links that are not YouTube; videos over 4 GB."],
+    ["If a download fails", "It is tried again after 2 min, 10 min, 30 min, 1 h, 3 h, then every 6 h. The link stays; "
+                            "nothing else on the playlist is affected."],
+    ["Status on the Pi", "<font name='Mono'>sudo bash /tmp/youtube/install-youtube.sh --status</font>: yt-dlp version, "
+                         "agent, timer and the state of each video (<font name='Mono'>downloading</font>, "
+                         "<font name='Mono'>ready</font>, <font name='Mono'>failed</font> with the reason)."],
+], [36 * mm, 142 * mm])
+_ytdir = os.path.join(OUT_DIR, "youtube")
+os.makedirs(_ytdir, exist_ok=True)
+for _src, _name in [("youtube.py", "youtube.py"), ("player.py", "player.py"), ("lan_upload.py", "lan_upload.py"),
+                    ("cloud_agent_v2.1.py", "cloud_agent_v2.1.py"), ("install-youtube.sh", "install-youtube.sh")]:
+    with open(os.path.join(REPO, _src), encoding="utf-8") as _fh:
+        _txt = _fh.read().replace("\r\n", "\n")
+    with open(os.path.join(_ytdir, _name), "w", encoding="utf-8", newline="\n") as _fh:
+        _fh.write(_txt)
+file_section("install-youtube.sh", f"in {FILES}/youtube/ — run it, do not paste", f"{REPO}/install-youtube.sh", "NEW",
+             "<font name='Mono'>sudo bash install-youtube.sh</font> (section 6C) copies youtube.py, player.py, "
+             "lan_upload.py and cloud agent 2.1-ns5 into place (each replaced file is kept once as "
+             "<font name='Mono'>&lt;file&gt;.pre-youtube.bak</font>), adds the two YouTube changes to app.py, installs a "
+             "current yt-dlp into the API's venv, adds the weekly update timer and restarts the services. Safe to run again. "
+             "<font name='Mono'>--status</font> shows the download state.", nano=False, copy=False)
 
 # ------------------------------------------------------------------ 5 permissions + hotspot
 story.append(PageBreak())
@@ -432,9 +516,9 @@ P("<font name='Mono'>n-signage-upload</font> and <font name='Mono'>n-signage-tun
   "<font name='Mono'>systemd-analyze verify</font> should print nothing.", small)
 
 story.append(Paragraph("6B. UPLOAD FROM ANY NETWORK — INSTALL (after the reboot)", h1))
-P("<b>Step 1 — on the laptop</b> (PowerShell or Terminal, in the folder that holds REV5-files). Replace "
+P("<b>Step 1 — on the laptop</b> (PowerShell or Terminal, in the folder that holds REV6-files). Replace "
   "&lt;pi-ip&gt; with the Pi's address; type the Pi password when asked and wait for 100%:")
-commands([f"scp REV5-files/{PKG_NAME} ns@<pi-ip>:/tmp/"])
+commands([f"scp REV6-files/{PKG_NAME} ns@<pi-ip>:/tmp/"])
 P("<b>Step 2 — log in to the Pi</b> (still on the laptop):")
 commands(["ssh ns@<pi-ip>"])
 P("The prompt changes to <font name='Mono'>ns@…:~ $</font>. Everything below runs <b>on the Pi</b>, not in PowerShell.")
@@ -451,18 +535,44 @@ P("The <font name='Mono'>sha256sum</font> line must print the value in section 4
   "“backed up” line appears only the first time):", small)
 story.append(XPreformatted(escape(
     "  \u2713 package checksums verified\n"
-    "  ✓ service binary 1.0.1 → /usr/local/bin/n-signage-rtc\n"
+    "  ✓ service binary 1.0.2 → /usr/local/bin/n-signage-rtc\n"
     "  ✓ systemd unit /etc/systemd/system/n-signage-rtc.service\n"
     "  ✓ previous agent backed up to /home/ns/n-signage/app/cloud_agent.py.pre-rev5.bak\n"
-    "  ✓ cloud agent 2.1-ns4 → /home/ns/n-signage/app/cloud_agent.py\n"
-    "  health: {\"deviceId\": \"…\", \"ok\": true, …, \"state\": \"ready\", \"version\": \"1.0.1\"}\n"
+    "  ✓ cloud agent 2.1-ns5 → /home/ns/n-signage/app/cloud_agent.py\n"
+    "  health: {\"deviceId\": \"…\", \"ok\": true, …, \"state\": \"ready\", \"version\": \"1.0.2\"}\n"
     "  ✓ n-signage-rtc is running\n"
     "  ✓ cloud agent restarted").replace("✓", '<font name="Sym">✓</font>'), code))
 P("In the <font name='Mono'>--status</font> output check: <font name='Mono'>\"state\": \"ready\"</font>, "
-  "<font name='Mono'>AGENT_VERSION = '2.1-ns4'</font>, and the network check <b>RESULT</b>. "
+  "<font name='Mono'>AGENT_VERSION = '2.1-ns5'</font>, and the network check <b>RESULT</b>. "
   "<b>GOOD</b> = uploads from other networks will work here. <b>SYMMETRIC NAT</b> or <b>FIREWALL</b> = this network "
   "blocks hole punching (section 10): same-Wi-Fi upload still works; for remote upload connect the display to another "
-  "network (shop/home broadband or a phone hotspot). Type <font name='Mono'>exit</font> to leave the Pi.")
+  "network (shop/home broadband or a phone hotspot). Stay logged in for section 6C.")
+
+story.append(Paragraph("6C. YOUTUBE VIDEOS — INSTALL (after 6B)", h1))
+P("<b>Step 1 — on the laptop</b>, in the folder that holds REV6-files (a second PowerShell window, or type "
+  "<font name='Mono'>exit</font> to leave the Pi first):")
+commands([f"scp -r {FILES}/youtube ns@<pi-ip>:/tmp/", "ssh ns@<pi-ip>"])
+P("<b>Step 2 — on the Pi</b> (the display needs internet: this downloads yt-dlp, about 1 minute):")
+commands([
+    "cd /tmp/youtube",
+    "sudo bash install-youtube.sh",
+    "sudo bash install-youtube.sh --status",
+])
+P("Expected end of the install:", small)
+story.append(XPreformatted(escape(
+    "  ✓ files copied\n"
+    "  ✓ app.py accepts YouTube links\n"
+    "  ✓ yt-dlp 2026.12.12 → /home/ns/n-signage/venv/bin/yt-dlp     (this date or newer)\n"
+    "  ✓ weekly yt-dlp update timer\n"
+    "  ✓ n-signage-api running\n"
+    "  ✓ n-signage-player running\n"
+    "  ✓ n-signage-cloud running\n"
+    "Done. Add a YouTube link on the website (Upload). The display downloads the full video, then plays it."
+).replace("✓", '<font name="Sym">✓</font>'), code))
+P("In the <font name='Mono'>--status</font> output check: a yt-dlp version, <font name='Mono'>AGENT_VERSION = '2.1-ns5'</font>, "
+  "<font name='Mono'>checks .yt uploads</font> and the timer <font name='Mono'>active</font>. Test: Upload page → Play a "
+  "YouTube video → paste a link → Send; run <font name='Mono'>--status</font> again after 1–2 minutes: the video shows "
+  "<font name='Mono'>\"state\": \"ready\"</font> and plays on the TV. Type <font name='Mono'>exit</font> to leave the Pi.")
 
 story.append(Paragraph("7. VERIFICATION COMMANDS (after the reboot)", h1))
 table([
@@ -479,14 +589,20 @@ table([
                                                         "(or portrait). No repeating “Waiting for Wayland display”."],
     ["journalctl -u n-signage-player -b --no-pager | grep -o 'script=[^ ]*'",
      "script=/home/ns/n-signage/player/durations.lua (the per-image display time is active)."],
-    ["journalctl -u n-signage-cloud -n 20 --no-pager", "“cloud agent 2.1-ns4 started”, regular sync, no tracebacks. "
+    ["journalctl -u n-signage-cloud -n 20 --no-pager", "“cloud agent 2.1-ns5 started”, regular sync, no tracebacks. "
                                                        "One or two “Temporary failure in name resolution” lines right after "
                                                        "boot are normal (Wi-Fi not up yet)."],
     ["systemctl is-active n-signage-rtc", "active"],
-    ["curl -s http://127.0.0.1:5081/health", "JSON with \"state\":\"ready\" and \"version\":\"1.0.1\"."],
+    ["curl -s http://127.0.0.1:5081/health", "JSON with \"state\":\"ready\" and \"version\":\"1.0.2\"."],
     ["/usr/local/bin/n-signage-rtc nat-check", "RESULT: GOOD for a network that allows uploads from other networks (section 10)."],
     ["sudo ss -lntup | grep -E ':5000|:5002|:8080|:50500|:5081'", "All five listening; 5081 only on 127.0.0.1 (the remote-upload "
                                                                   "service's local health page). 8090 is gone since REV3."],
+    ["/home/ns/n-signage/venv/bin/yt-dlp --version", "2026.12.12 or newer (YouTube videos, section 6C)."],
+    ["journalctl -u n-signage-player -b --no-pager | grep 'YouTube links'",
+     "YouTube links: yt-dlp /home/ns/n-signage/venv/bin/yt-dlp, up to 720p (1080p on a Pi 4 / 5). "
+     "“NOT INSTALLED” = run section 6C."],
+    ["grep -c 'youtube.register(app)' /home/ns/n-signage/app/app.py", "1"],
+    ["systemctl is-active n-signage-ytdlp-update.timer", "active"],
     ["plymouth-set-default-theme", "n-signage"],
     ["cat /var/lib/n-signage/splash.state", "v3 auto landscape 0 150 … (portrait 270 for a Vertical TV)."],
     ["systemctl is-active n-signage-splash.path", "active"],
@@ -514,6 +630,11 @@ table([
                "asked. It shows “Reading…”, then “Uploading…”, and closes itself when the upload finishes. Files never pass "
                "through the website. If the display moved to another network (Wi-Fi setup, or a cable plugged in), its "
                "address changes: check the IP on the Devices page, press Refresh, then upload."],
+    ["YouTube video", "Upload page → <b>Play a YouTube video</b> → paste the link (youtube.com/watch?v=…, youtu.be/…, "
+                      "or a Shorts link) → optional name → <b>Send</b>. It is sent like a photo and appears on the Media "
+                      "page as “YouTube &lt;date time&gt;”. The display needs internet: it downloads the whole video "
+                      "(about 1–2 minutes for 10 minutes of video), then plays it on every round of the playlist, also "
+                      "offline. To remove it: Media page → delete it (the downloaded video is deleted too)."],
     ["TV position", "Devices → Edit → <b>TV position</b>: <b>Horizontal</b> (TV stands normally) or <b>Vertical</b> (TV "
                     "mounted on its side). Applies to all old and new media within a few seconds; the files themselves "
                     "are not changed. The boot animation follows from the next boot (rebuilt in about 3 minutes)."],
@@ -539,7 +660,7 @@ table([
     ["Customer Wi-Fi password", "Saved by the Wi-Fi setup page in NetworkManager"],
     ["Hotspot password", "N-Signage-Setup profile (section 5)"],
 ], [50 * mm, 128 * mm])
-P("REV5 adds no new secret: the remote-upload service signs in with the same <font name='Mono'>cloud_secret</font>. "
+P("REV5 and REV6 add no new secret: YouTube links need no account or key; the remote-upload service signs in with the same <font name='Mono'>cloud_secret</font>. "
   "REV2's receiver private key, Cloudflare tunnel credential, /etc/n-signage-tunnel.env and Cloudflare API token are no "
   "longer used.", small)
 
@@ -547,6 +668,37 @@ P("REV5 adds no new secret: the remote-upload service signs in with the same <fo
 story.append(PageBreak())
 story.append(Paragraph("10. ERRORS FOUND — CAUSE AND FIX", h1))
 P("Found while installing and testing on the reference Pi (13 and 17–18 Dec 2026). Every fix is already part of the sections above.")
+story.append(Paragraph("Found in REV6 testing (YouTube videos)", h2))
+table([
+    ["Error seen", "Cause", "Fix"],
+    ["--status shows <font name='Mono'>\"state\": \"failed\"</font>, error <font name='Mono'>ERROR: [youtube] …: The page "
+     "needs to be reloaded.</font>",
+     "YouTube refused that one request (happens now and then, more with an old yt-dlp).",
+     "Nothing to do: it is tried again by itself (on the reference Pi the next try worked). If it keeps failing: "
+     "<font name='Mono'>sudo -u ns /home/ns/n-signage/venv/bin/pip install -U \"yt-dlp[default]\"</font>, then "
+     "<font name='Mono'>sudo systemctl restart n-signage-player</font>."],
+    ["Video never plays; --status error <font name='Mono'>yt-dlp is not installed (run install-youtube.sh)</font>, or the "
+     "player log says <font name='Mono'>yt-dlp NOT INSTALLED</font>.",
+     "Section 6C not run, or the Pi had no internet while it ran. The Raspberry Pi OS package "
+     "<font name='Mono'>yt-dlp</font> (apt) is too old for YouTube and is not used.",
+     "Run section 6C again with internet on the display."],
+    ["Upload: “The display could not save the file: not a valid YouTube video link”.",
+     "The link is a playlist, channel, live stream or not YouTube (the display checks it again).",
+     "Open the video itself on YouTube → Share → Copy link, and send that."],
+    ["Upload of a YouTube link: “unsupported file type”.",
+     "The display has the REV5 app.py (no <font name='Mono'>.yt</font>).",
+     "Run section 6C (it changes app.py by itself)."],
+    ["--status error <font name='Mono'>not enough free storage (… MB free, 1024 MB needed)</font>.",
+     "Less than 1 GB free on the SD card.",
+     "Delete old media on the Media page (deleting a YouTube link frees its video too); it retries by itself."],
+    ["Installer stops: <font name='Mono'>MEDIA_EXT block not found in app.py</font>.",
+     "app.py on the Pi is not the guide's version (edited by hand).",
+     "Paste <font name='Mono'>app/app.py</font> from section 4 (already has the REV6 change), then run section 6C again."],
+    ["Media page shows the YouTube card without a picture for a while.",
+     "The preview is made from the downloaded video.",
+     "Normal until the download is finished; then the picture appears."],
+], [52 * mm, 58 * mm, 68 * mm])
+
 story.append(Paragraph("Found in REV5 testing (upload from any network)", h2))
 table([
     ["Error seen", "Cause", "Fix"],
@@ -574,9 +726,9 @@ table([
      "Run <font name='Mono'>ssh ns@&lt;pi-ip&gt;</font> first; paste the Pi commands only after the prompt shows "
      "<font name='Mono'>ns@…</font>, one line at a time (section 6B)."],
     ["<font name='Mono'>scp</font>: “Could not resolve hostname &lt;pi-ip&gt;” or “No such file or directory”.",
-     "&lt;pi-ip&gt; was not replaced, or the command ran outside the folder that holds REV5-files.",
+     "&lt;pi-ip&gt; was not replaced, or the command ran outside the folder that holds REV6-files.",
      "Use the Pi's address (<font name='Mono'>hostname -I</font> on the Pi or the Devices page); run scp in the folder "
-     "that holds REV5-files."],
+     "that holds REV6-files."],
     ["ssh/scp: <font name='Mono'>WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED</font>.",
      "The Pi was re-flashed (new SD card image), so its key changed.",
      "On the laptop: <font name='Mono'>ssh-keygen -R &lt;pi-ip&gt;</font>, then connect again."],
@@ -585,7 +737,7 @@ table([
      "<font name='Mono'>sudo systemctl restart n-signage-cloud</font>, wait 30 s, run the installer again."],
     ["Upload page never shows “Ready: direct upload from any network”.",
      "Service not running or not ready, or the Pi has no internet.",
-     "<font name='Mono'>--status</font>: needs <font name='Mono'>\"state\": \"ready\"</font> and agent 2.1-ns4. "
+     "<font name='Mono'>--status</font>: needs <font name='Mono'>\"state\": \"ready\"</font> and agent 2.1-ns4 or newer. "
      "Wait one minute after install (next heartbeat), then refresh the page."],
     ["Pi log right after boot: <font name='Mono'>poll stopped after 6 failures … lookup software.nsinages.in … "
      "connection refused</font>.",
@@ -594,7 +746,7 @@ table([
     ["Pi log after moving the display to another Wi-Fi: <font name='Mono'>context deadline exceeded … awaiting "
      "headers</font>, uploads not picked up for minutes.",
      "Service 1.0.0 kept reusing connections of the old network.",
-     "Fixed in service 1.0.1 (this package): short timeouts and fresh connections after an error."],
+     "Fixed in service 1.0.1 (and 1.0.2, this package): short timeouts and fresh connections after an error."],
     ["Installer printed “cloud agent 2.1-ns2” although 2.1-ns4 was installed.",
      "Display bug in the first installer (read the version from the file's history note).",
      "Fixed in this package; <font name='Mono'>--status</font> always showed the right version."],
@@ -694,10 +846,26 @@ table(errs, [52 * mm, 58 * mm, 68 * mm])
 P("<b>Heat:</b> a Pi 3B+ without a heatsink slows itself down above 60 °C "
   "(<font name='Mono'>vcgencmd get_throttled</font> shows 0x80008). Fit a heatsink or a small fan in closed TV mounts.", small)
 
-story.append(Paragraph("11. UPGRADE A PI THAT ALREADY RUNS REV4, REV3 OR REV2", h1))
+story.append(Paragraph("11. UPGRADE A PI THAT ALREADY RUNS REV5, REV4, REV3 OR REV2", h1))
+story.append(Paragraph("From REV5 (YouTube videos)", h2))
+P("Two steps. On the laptop, in the folder that holds REV6-files:")
+commands([f"scp REV6-files/{PKG_NAME} ns@<pi-ip>:/tmp/", f"scp -r {FILES}/youtube ns@<pi-ip>:/tmp/", "ssh ns@<pi-ip>"])
+P("Then on the Pi (remote-upload service 1.0.2, so YouTube links also work from another network; then YouTube itself):")
+commands([
+    "cd /tmp",
+    f"tar -xzf {PKG_NAME}",
+    "sudo ./n-signage-rtc-rev5/install-rtc-service.sh",
+    "cd /tmp/youtube",
+    "sudo bash install-youtube.sh",
+    "sudo bash install-youtube.sh --status",
+])
+P("Check the rtc health line shows <font name='Mono'>\"version\": \"1.0.2\"</font> and the YouTube checks of section 6C. "
+  "To undo YouTube: copy each <font name='Mono'>*.pre-youtube.bak</font> in <font name='Mono'>/home/ns/n-signage/app</font> "
+  "and <font name='Mono'>/home/ns/n-signage/player</font> back over its file and restart "
+  "<font name='Mono'>n-signage-api n-signage-player n-signage-cloud</font>.", small)
 story.append(Paragraph("From REV4 (upload from any network)", h2))
-P("Two steps on a REV4 Pi: this package, then “Image display time” below. On the laptop, in the folder that holds REV5-files:")
-commands([f"scp REV5-files/{PKG_NAME} ns@<pi-ip>:/tmp/", "ssh ns@<pi-ip>"])
+P("Three steps on a REV4 Pi: this package, then “Image display time” below, then “From REV5” above. On the laptop, in the folder that holds REV6-files:")
+commands([f"scp REV6-files/{PKG_NAME} ns@<pi-ip>:/tmp/", "ssh ns@<pi-ip>"])
 P("Then on the Pi:")
 commands([
     "cd /tmp",
@@ -708,11 +876,11 @@ commands([
 ])
 P("Check <font name='Mono'>\"state\": \"ready\"</font>, agent 2.1-ns4 and the network check (section 6B). To undo: "
   "<font name='Mono'>sudo ./install-rtc-service.sh --uninstall</font> (restores the previous cloud agent). "
-  "Then do “Image display time” below.", small)
+  "Then do “Image display time” below, then the YouTube part of “From REV5” (from <font name='Mono'>scp -r</font>).", small)
 story.append(Paragraph("Image display time (REV4, and Pis set up with the first REV5 print)", h2))
-P("On the laptop, in the folder that holds REV5-files:")
+P("On the laptop, in the folder that holds REV6-files:")
 commands([
-    "scp REV5-files/home/ns/n-signage/player/player.py REV5-files/home/ns/n-signage/player/durations.lua ns@<pi-ip>:/tmp/",
+    "scp REV6-files/home/ns/n-signage/player/player.py REV6-files/home/ns/n-signage/player/durations.lua ns@<pi-ip>:/tmp/",
     "ssh ns@<pi-ip>",
 ])
 P("Then on the Pi:")
@@ -742,7 +910,7 @@ commands([
     "sudo reboot",
 ])
 story.append(Paragraph("From REV2", h2))
-P("Do everything in “From REV3” and “From REV4” as well. 1. Run <font name='Mono'>sudo mkdir -p /etc/systemd/system/n-signage-player.service.d</font>, then replace or create these files from section 4: player/player.py, player/durations.lua, player/display_layout.py, app/app.py, "
+P("Do everything in “From REV3” and “From REV4” as well. 1. Run <font name='Mono'>sudo mkdir -p /etc/systemd/system/n-signage-player.service.d</font>, then replace or create these files from section 4: player/player.py, player/durations.lua, player/display_layout.py, player/youtube.py and app/youtube.py (app.py needs it), app/app.py, "
   "app/lan_upload.py, app/cloud_agent.py, /usr/local/sbin/n-signage-wayland-acl, the player drop-in. "
   "2. If device_identity.json is missing, run section 3. 3. Then run:")
 commands([
@@ -753,7 +921,7 @@ commands([
     "sudo systemctl daemon-reload",
     "sudo systemctl restart n-signage-api n-signage-cloud n-signage-player",
 ])
-P("Then do “From REV4” and run the checks in section 7.", small)
+P("Then do “From REV4” (it ends with “From REV5”) and run the checks in section 7.", small)
 
 
 # ------------------------------------------------------------------ page furniture
@@ -768,8 +936,8 @@ def on_page(c, doc):
 
 os.makedirs(OUT_DIR, exist_ok=True)
 doc = BaseDocTemplate(OUT_PDF, pagesize=A4, leftMargin=16 * mm, rightMargin=16 * mm, topMargin=14 * mm,
-                      bottomMargin=18 * mm, title="N-Signage Employee Copy-Paste Deployment Guide REV5",
-                      author="N-Signage", subject="Raspberry Pi display deployment, revision 5 (upload from any network)")
+                      bottomMargin=18 * mm, title="N-Signage Employee Copy-Paste Deployment Guide REV6",
+                      author="N-Signage", subject="Raspberry Pi display deployment, revision 6 (YouTube videos)")
 frame = Frame(doc.leftMargin, doc.bottomMargin, doc.width, doc.height, id="f")
 doc.addPageTemplates([PageTemplate(id="p", frames=[frame], onPage=on_page)])
 doc.build(story)
