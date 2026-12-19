@@ -88,10 +88,12 @@ const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
  * any order, duplicates ignored) on the main channel and on channels given to addLane().
  * thumbs { name: Uint8Array }: announce previews (service 1.0.4) and answer thumb-get in 12 KiB
  * base64 chunks like rtc-service/thumbs.go; other names → not-found.
+ * media { name: { bytes, mime } }: announce media + freeze (service 1.0.5), answer media-get (stops
+ * on media-cancel) and freeze-get / freeze-set (this.frozen).
  */
 export class PiSimulator {
   constructor(channel, { deviceId, sessionId, proofNonce, freeBytes = 10 * 1024 ** 3, window = 1024 * 1024, ackEvery = 256 * 1024,
-    maxFrame = MAX_FRAME, existing = [], behaviour = {}, lanes = 1, thumbs = null } = {}) {
+    maxFrame = MAX_FRAME, existing = [], behaviour = {}, lanes = 1, thumbs = null, media = null } = {}) {
     // contract §6.6: ack at least every window/2 bytes (otherwise a small window deadlocks)
     Object.assign(this, { channel, deviceId, sessionId, proofNonce, freeBytes, window, ackEvery: Math.min(ackEvery, Math.floor(window / 2)), maxFrame, behaviour });
     this.helloDone = false;
@@ -104,6 +106,10 @@ export class PiSimulator {
     this.maxFrameSeen = 0;
     this.lanes = lanes;
     this.thumbs = thumbs;
+    this.media = media;
+    this.frozen = null;
+    this.cancelled = new Set();
+    this.mediaChunksSent = 0;
     this.thumbGets = [];
     this.laneFrames = [];  // DATA frames received per lane channel
     this.duplicates = 0;
@@ -149,6 +155,7 @@ export class PiSimulator {
         maxFrame: this.maxFrame, maxFileBytes: MAX_FILE_BYTES, freeBytes: this.freeBytes, window: this.window,
         ...(this.lanes > 1 ? { lanes: this.lanes } : {}),
         ...(this.thumbs ? { thumbs: true } : {}),
+        ...(this.media ? { media: true, freeze: true } : {}),
       });
     }
     if (m.t === 'ping') return this.send({ t: 'pong', n: m.n });
@@ -167,6 +174,31 @@ export class PiSimulator {
         this.send({ t: 'thumb', id: m.id, i, n, size: jpg.length, mime: 'image/jpeg', data: Buffer.from(part).toString('base64') });
       }
       return undefined;
+    }
+    if (m.t === 'media-get' && this.media) {
+      const f = Object.hasOwn(this.media, m.name) ? this.media[m.name] : null;
+      if (!f) return this.send({ t: 'media', id: m.id, ok: false, reason: 'not-found' });
+      const CH = 12 * 1024;
+      const n = Math.ceil(f.bytes.length / CH);
+      let i = 0;
+      const pump = () => { // asynchronous like the Pi, so a cancel can arrive mid-file
+        for (let k = 0; k < 8 && i < n; k += 1, i += 1) {
+          if (this.cancelled.has(m.id) || this.channel.readyState !== 'open') return;
+          this.mediaChunksSent += 1;
+          this.send({ t: 'media', id: m.id, i, n, size: f.bytes.length, mime: f.mime, data: Buffer.from(f.bytes.subarray(i * CH, (i + 1) * CH)).toString('base64') });
+        }
+        if (i < n) setTimeout(pump, 1);
+      };
+      pump();
+      return undefined;
+    }
+    if (m.t === 'media-cancel') { this.cancelled.add(m.id); return undefined; }
+    if ((m.t === 'freeze-get' || m.t === 'freeze-set') && this.media) {
+      if (m.t === 'freeze-set') {
+        if (m.file && !Object.hasOwn(this.media, m.file)) return this.send({ t: 'freeze', id: m.id, ok: false, error: `"${m.file}" is no longer on the display.` });
+        this.frozen = m.file || null;
+      }
+      return this.send({ t: 'freeze', id: m.id, ok: true, file: this.frozen });
     }
     if (m.t === 'bye') return this.channel.close();
     return undefined;

@@ -91,6 +91,9 @@ type peer struct {
 	// Media-page previews (thumbs.go)
 	thumbSem    chan struct{}
 	thumbQueued int
+	// full file for the preview window (remote.go): one at a time
+	mediaCancel context.CancelFunc
+	mediaID     int64
 }
 
 // stunOnly keeps stun:/stuns: URLs from the offer; TURN is never configured (contract §6.1).
@@ -359,7 +362,7 @@ func (p *peer) onHello(m map[string]any) {
 		"t": "hello", "proto": protocolV, "service": serviceName, "version": version,
 		"deviceId": p.s.deviceID, "sessionId": p.o.SessionID, "proof": p.o.ProofNonce,
 		"maxFrame": frame, "maxFileBytes": p.fileLimit(), "freeBytes": free, "window": defaultWindow,
-		"lanes": maxLanes, "thumbs": true,
+		"lanes": maxLanes, "thumbs": true, "media": true, "freeze": true,
 	})
 	p.touch()
 	logf("session %s: browser verified the session (hello)", p.id)
@@ -382,6 +385,14 @@ func (p *peer) onConnCtrl(m map[string]any) {
 		go p.onLaneOffer(m)
 	case "thumb-get":
 		p.onThumbGet(m)
+	case "media-get":
+		p.onMediaGet(m)
+	case "media-cancel":
+		p.onMediaCancel(m)
+	case "freeze-get":
+		p.onFreeze(m, false)
+	case "freeze-set":
+		p.onFreeze(m, true)
 	case "bye":
 		p.close("bye", false)
 	case "error":
@@ -749,6 +760,9 @@ func (p *peer) close(reason string, _ bool) {
 	p.closed = true
 	for _, t := range p.timers {
 		t.Stop()
+	}
+	if p.mediaCancel != nil {
+		p.mediaCancel()
 	}
 	tr, hello, files, bytes, dc := p.cur, p.hello, p.files, p.bytes, p.dc
 	finishing := tr != nil && tr.finishing

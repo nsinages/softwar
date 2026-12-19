@@ -27,6 +27,8 @@ const SAVED_NAME_RX = /^[A-Za-z0-9][A-Za-z0-9._ ()-]{0,219}$/;
 const MIN_WINDOW = 64 * 1024;
 const THUMB_TIMEOUT = 90000;       // a video preview is made with ffmpeg on the Pi first
 const THUMB_MAX_BYTES = 1 << 20;   // = maxThumbBytes in rtc-service/thumbs.go
+const MEDIA_MAX_BYTES = 200 << 20; // = maxMediaGetBytes in rtc-service/remote.go
+const MEDIA_CHUNK_TIMEOUT = 60000; // longest wait for the next piece of a full file
 
 /** Error with a machine reason; `started` = file bytes had already been sent. */
 export class RtcTransferError extends Error {
@@ -67,8 +69,8 @@ export class RtcUploadChannel {
     this.lanes = [];             // extra channels carrying DATA frames (see addLane)
     this.laneDrained = 0;        // bytes that left on lanes that are gone
     this.laneWaits = new Map();  // lane number -> pending lane-offer
-    this.thumbWaits = new Map(); // thumb-get id -> pending preview
-    this.thumbSeq = 0;
+    this.requests = new Map();   // Media-page request id -> pending preview / file / freeze
+    this.reqSeq = 0;
     this.helloMsg = null;
 
     try { dc.binaryType = 'arraybuffer'; } catch { /* mock */ }
@@ -129,11 +131,18 @@ export class RtcUploadChannel {
     });
   }
 
-  // ---- Media-page previews (display service 1.0.4+, contract §6.6b) ---------------------------
+  // ---- Media page over the connection: previews (service 1.0.4+, §6.6b), full files and Freeze
+  //      (1.0.5+, §6.6c). Older displays ignore these messages, so each is used only when the
+  //      display's hello announces it.
 
-  /** Does the display send previews over this connection? (older displays ignore thumb-get) */
+  /** Does the display send previews over this connection? */
   supportsThumbs() {
     return this.helloMsg?.thumbs === true;
+  }
+
+  /** Does the display send full files and take Freeze over this connection? */
+  supportsMedia() {
+    return this.helloMsg?.media === true && this.helloMsg?.freeze === true;
   }
 
   /**
@@ -141,40 +150,92 @@ export class RtcUploadChannel {
    * Rejects with RtcTransferError: not-found | unavailable | busy | too-large | thumb-timeout | connection reasons.
    */
   getThumb(name, timeoutMs = THUMB_TIMEOUT) {
+    if (!this.closed && !this.supportsThumbs()) return Promise.reject(new RtcTransferError('thumbs-unsupported', 'This display does not send previews yet.'));
+    return this._download('thumb', { t: 'thumb-get', name }, { timeoutMs, maxBytes: THUMB_MAX_BYTES, mimeOk: (m) => m === 'image/jpeg' });
+  }
+
+  /**
+   * The full media file `name` (preview window), as a Blob of the display's own type.
+   * onProgress(received, total); signal aborts (the display stops sending).
+   */
+  getMedia(name, { onProgress, signal, timeoutMs = MEDIA_CHUNK_TIMEOUT } = {}) {
+    if (!this.closed && !this.supportsMedia()) return Promise.reject(new RtcTransferError('media-unsupported', 'This display does not send files over the internet yet.'));
+    return this._download('media', { t: 'media-get', name }, {
+      timeoutMs, maxBytes: MEDIA_MAX_BYTES, onProgress, signal, mimeOk: (m) => /^(image|video)\/[a-z0-9.+-]{1,60}$/.test(m),
+    });
+  }
+
+  /**
+   * Freeze over the connection: without `set`, what the display is frozen on; with `set`, freeze it
+   * on `file` (null = unfreeze). → { ok, file } | { ok:false, error }
+   */
+  freeze({ set = false, file = null } = {}, timeoutMs = 20000) {
     return new Promise((resolve, reject) => {
       if (this.closed) { reject(new RtcTransferError(this.closeReason?.reason || 'connection-lost', 'closed')); return; }
-      if (!this.supportsThumbs()) { reject(new RtcTransferError('thumbs-unsupported', 'This display does not send previews yet.')); return; }
-      this.thumbSeq += 1;
-      const id = this.thumbSeq;
-      const w = { parts: [], got: 0, size: -1 };
-      const done = (fn, v) => { clearTimeout(w.timer); this.thumbWaits.delete(id); fn(v); };
+      if (!this.supportsMedia()) { reject(new RtcTransferError('media-unsupported', 'This display does not take Freeze over the internet yet.')); return; }
+      this.reqSeq += 1;
+      const id = this.reqSeq;
+      const w = { kind: 'freeze' };
+      const done = (fn, v) => { clearTimeout(w.timer); this.requests.delete(id); fn(v); };
       w.resolve = (v) => done(resolve, v);
       w.reject = (e) => done(reject, e);
-      w.arm = () => {
-        clearTimeout(w.timer);
-        w.timer = setTimeout(() => w.reject(new RtcTransferError('thumb-timeout', 'The display did not send the preview in time.')), timeoutMs);
-      };
-      w.arm();
-      this.thumbWaits.set(id, w);
+      w.timer = setTimeout(() => w.reject(new RtcTransferError('freeze-timeout', 'The display did not answer in time.')), timeoutMs);
+      this.requests.set(id, w);
       try {
-        this._send(encodeCtrl({ t: 'thumb-get', id, name }));
+        this._send(encodeCtrl(set ? { t: 'freeze-set', id, file: file || null } : { t: 'freeze-get', id }));
       } catch (err) {
         w.reject(err instanceof RtcTransferError ? err : new RtcTransferError('connection-lost', err?.message));
       }
     });
   }
 
-  _onThumb(m) {
-    const w = this.thumbWaits.get(m.id);
-    if (!w) return; // timed out already
-    if (m.ok === false) {
-      w.reject(new RtcTransferError(typeof m.reason === 'string' ? m.reason.slice(0, 40) : 'unavailable', 'The display has no preview of this file.'));
+  _download(kind, msg, { timeoutMs, maxBytes, mimeOk, onProgress, signal }) {
+    return new Promise((resolve, reject) => {
+      if (this.closed) { reject(new RtcTransferError(this.closeReason?.reason || 'connection-lost', 'closed')); return; }
+      if (signal?.aborted) { reject(new RtcTransferError('cancelled', 'Cancelled.')); return; }
+      this.reqSeq += 1;
+      const id = this.reqSeq;
+      const w = { kind, parts: [], got: 0, size: -1, mime: null, maxBytes, mimeOk, onProgress };
+      const onAbort = () => {
+        try { this._send(encodeCtrl({ t: `${kind}-cancel`, id })); } catch { /* closed */ }
+        w.reject(new RtcTransferError('cancelled', 'Cancelled.'));
+      };
+      const done = (fn, v) => { clearTimeout(w.timer); signal?.removeEventListener('abort', onAbort); this.requests.delete(id); fn(v); };
+      w.resolve = (v) => done(resolve, v);
+      w.reject = (e) => done(reject, e);
+      w.arm = () => {
+        clearTimeout(w.timer);
+        w.timer = setTimeout(() => w.reject(new RtcTransferError(`${kind}-timeout`, 'The display did not send the file in time.')), timeoutMs);
+      };
+      w.arm();
+      signal?.addEventListener('abort', onAbort);
+      this.requests.set(id, w);
+      try {
+        this._send(encodeCtrl({ ...msg, id }));
+      } catch (err) {
+        w.reject(err instanceof RtcTransferError ? err : new RtcTransferError('connection-lost', err?.message));
+      }
+    });
+  }
+
+  _onReply(m) {
+    const w = this.requests.get(m.id);
+    if (!w || w.kind !== m.t) return; // finished, cancelled or timed out already
+    if (m.t === 'freeze') {
+      w.resolve(m.ok === true
+        ? { ok: true, file: typeof m.file === 'string' && m.file ? m.file : null }
+        : { ok: false, error: typeof m.error === 'string' ? m.error.slice(0, 300) : 'The display could not change Freeze.' });
       return;
     }
-    const bad = () => w.reject(new RtcTransferError('protocol', 'The display sent a damaged preview.'));
-    if (!Number.isInteger(m.i) || !Number.isInteger(m.n) || m.n < 1 || m.n > 128 || m.i !== w.parts.length
-      || !Number.isInteger(m.size) || m.size < 1 || m.size > THUMB_MAX_BYTES || (w.size >= 0 && m.size !== w.size)
-      || m.mime !== 'image/jpeg' || typeof m.data !== 'string') { bad(); return; }
+    if (m.ok === false) {
+      w.reject(new RtcTransferError(typeof m.reason === 'string' ? m.reason.slice(0, 40) : 'unavailable', 'The display could not send this file.'));
+      return;
+    }
+    const bad = () => w.reject(new RtcTransferError('protocol', 'The display sent a damaged file.'));
+    const n = Math.ceil(m.size / 12288);
+    if (!Number.isInteger(m.i) || !Number.isInteger(m.n) || m.n < 1 || m.n !== n || m.i !== w.parts.length
+      || !Number.isInteger(m.size) || m.size < 1 || m.size > w.maxBytes || (w.size >= 0 && m.size !== w.size)
+      || typeof m.mime !== 'string' || !w.mimeOk(m.mime) || (w.mime && m.mime !== w.mime) || typeof m.data !== 'string') { bad(); return; }
     let bytes;
     try {
       const bin = atob(m.data);
@@ -182,12 +243,14 @@ export class RtcUploadChannel {
       for (let k = 0; k < bin.length; k += 1) bytes[k] = bin.charCodeAt(k);
     } catch { bad(); return; }
     w.size = m.size;
+    w.mime = m.mime;
     w.got += bytes.length;
     w.parts.push(bytes);
     if (w.got > w.size) { bad(); return; }
+    w.onProgress?.(w.got, w.size);
     if (m.i < m.n - 1) { w.arm(); return; }
     if (w.got !== w.size) { bad(); return; }
-    w.resolve(new Blob(w.parts, { type: 'image/jpeg' }));
+    w.resolve(new Blob(w.parts, { type: w.mime }));
   }
 
   /** Use an OPEN lane DataChannel for DATA frames from now on (also in the middle of a file). */
@@ -309,7 +372,7 @@ export class RtcUploadChannel {
     for (const lane of [...this.lanes]) this._laneLost(lane);
     for (const w of this.laneWaits.values()) w.reject(new RtcTransferError(reason, message));
     this.laneWaits.clear();
-    for (const w of [...this.thumbWaits.values()]) w.reject(new RtcTransferError(reason, message));
+    for (const w of [...this.requests.values()]) w.reject(new RtcTransferError(reason, message));
     this._wake();
   }
 
@@ -339,7 +402,7 @@ export class RtcUploadChannel {
           else w.reject(new RtcTransferError('lane-refused', 'The display refused the lane.'));
           break;
         }
-        case 'thumb': this._onThumb(m); break;
+        case 'thumb': case 'media': case 'freeze': this._onReply(m); break;
         case 'error': this._lost(typeof m.reason === 'string' ? m.reason.slice(0, 40) : 'protocol', 'The display reported a connection error.'); return;
         case 'bye': this._lost('connection-lost', 'The display closed the direct connection.'); return;
         default: break; // unknown connection-level messages are ignored (forward compatible)

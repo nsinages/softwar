@@ -283,11 +283,28 @@ async function main() {
       return /could not be loaded|need the newer|have no preview/.test(document.body.innerText) ? 'FAIL: ' + document.body.innerText.slice(0, 1200) : 0; })()`), 240000, 1000);
     if (typeof got === 'string') { agentStop = true; throw new Error(got); }
     log(`Media page: ${got}/${want} pictures from the display over WebRTC in ${((Date.now() - pStart) / 1000).toFixed(1)} s (display address unreachable from the browser)`);
-    // the preview window shows the display's picture, not the helper-window error
-    const still = await cdp.eval(`(() => { const img = [...document.querySelectorAll('img')].find(i => i.src.startsWith('blob:')); img.closest('[title]').click();
-      return new Promise(r => setTimeout(() => r(document.body.innerText.includes('Small picture made by the display')), 500)); })()`);
-    if (!still) { agentStop = true; throw new Error('preview window did not show the display picture'); }
-    log('Preview window: shows the display\'s picture');
+    // preview window: the display's picture at once, then the FULL file over the internet
+    const big = files.find(([n]) => n === 'e2e-large.png');
+    const fStart = Date.now();
+    await cdp.eval(`(() => { const card = [...document.querySelectorAll('.card')].find(c => c.innerText.includes('e2e-large.png'));
+      card.querySelector('[title]').click(); return true; })()`);
+    const full = await until('full file in the preview window', () => cdp.eval(`(() => {
+      const t = document.body.innerText;
+      if (/could not reach the display|did not work over the internet|too big to open/.test(t)) return 'FAIL: ' + t.slice(0, 800);
+      const img = [...document.querySelectorAll('img')].find(i => i.alt === 'Full Preview' && i.naturalWidth >= 1900);
+      return img ? img.naturalWidth + 'x' + img.naturalHeight : ''; })()`), 240000, 500);
+    if (full.startsWith('FAIL')) { agentStop = true; throw new Error(full); }
+    log(`Preview window: full file ${full} (${(big[1].length / 1e6).toFixed(1)} MB) over WebRTC in ${((Date.now() - fStart) / 1000).toFixed(1)} s`);
+    // Freeze over the internet: the display's own /lan-freeze answers (on a real Pi this test's made-up
+    // device id is refused as "a different display", which still proves the round trip)
+    await cdp.eval(`(() => { const b = [...document.querySelectorAll('button')].find(x => /Freeze on display/.test(x.innerText)); b.click(); return true; })()`);
+    const fz = await until('freeze answer', () => cdp.eval(`(() => { const t = document.body.innerText;
+      if (/different display than the one chosen/.test(t)) return 'refused-other-display';
+      if (/Frozen|Unfreeze/.test(t)) return 'frozen';
+      if (/Freeze could not reach|did not work over the internet/.test(t)) return 'FAIL: ' + t.slice(0, 800);
+      return ''; })()`), 60000, 500);
+    if (fz.startsWith('FAIL')) { agentStop = true; throw new Error(fz); }
+    log(`Freeze over WebRTC: display answered (${fz})`);
   }
   agentStop = true;
 
