@@ -31,6 +31,15 @@ export const sendFileP2P = (device, file, opts) => uploader.sendFileP2P(device, 
 /** The display's small JPEG preview of `name` over the remote connection (Media page, any network). */
 export const getThumbP2P = (device, name, opts) => uploader.getThumbP2P(device, name, opts);
 
+/** The full media file over the remote connection (preview window from another network). */
+export const getMediaP2P = (device, name, opts) => uploader.getMediaP2P(device, name, opts);
+
+/** Freeze over the remote connection: { set, file } → { ok, file } | { ok:false, error }. */
+export const freezeP2P = (device, request, opts) => uploader.freezeP2P(device, request, opts);
+
+/** What this display can do over a remote connection: { thumbs, media } (opens one if needed). */
+export const remoteFeaturesP2P = (device, opts) => uploader.remoteFeatures(device, opts);
+
 /** Does this display send previews over a remote connection (opens one if needed)? */
 export const thumbsSupportedP2P = (device, opts) => uploader.thumbsSupported(device, opts);
 

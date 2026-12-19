@@ -383,11 +383,26 @@ export function createP2PUploader(deps = {}) {
    *   not-found, … or a connection reason with its P2P_TEXT)
    */
   async function getThumbP2P(device, name, { signal } = {}) {
+    return withConn(device, signal, (conn) => conn.ch.getThumb(name));
+  }
+
+  /** The full media file (preview window), over the same connection. onProgress(received, total). */
+  async function getMediaP2P(device, name, { signal, onProgress } = {}) {
+    return withConn(device, signal, (conn) => conn.ch.getMedia(name, { signal, onProgress }));
+  }
+
+  /** Freeze over the connection: { set, file } → { ok, file } | { ok:false, error } (see RtcUploadChannel.freeze). */
+  async function freezeP2P(device, request = {}, { signal } = {}) {
+    return withConn(device, signal, (conn) => conn.ch.freeze(request));
+  }
+
+  /** Run `fn(conn)` on the display's connection (opened if needed), keeping it busy meanwhile. */
+  async function withConn(device, signal, fn) {
     if (!p2pAvailableWith(d, device)) throw new P2PError(p2pUnavailableReasonWith(d, device));
     const conn = await getConnection(device, { signal });
     conn.busy = (conn.busy || 0) + 1;
     try {
-      return await conn.ch.getThumb(name);
+      return await fn(conn);
     } catch (err) {
       if (CONNECTION_LEVEL.has(err?.reason) || conn.ch.closed) closeConn(conn, { report: 'failed', reason: err?.reason || 'closed' });
       throw err;
@@ -397,12 +412,14 @@ export function createP2PUploader(deps = {}) {
     }
   }
 
-  /** Does the display behind an OPEN connection send previews? (null = no connection yet) */
-  async function thumbsSupported(device, { signal } = {}) {
-    if (!p2pAvailableWith(d, device)) throw new P2PError(p2pUnavailableReasonWith(d, device));
-    const conn = await getConnection(device, { signal });
-    if (conn.busy === 0 || conn.busy === undefined) scheduleIdleClose(conn);
-    return conn.ch.supportsThumbs();
+  /** What the display behind the (opened if needed) connection can do over it. */
+  async function remoteFeatures(device, { signal } = {}) {
+    return withConn(device, signal, async (conn) => ({ thumbs: conn.ch.supportsThumbs(), media: conn.ch.supportsMedia() }));
+  }
+
+  /** Does the display send previews over the connection? (opens one if needed) */
+  async function thumbsSupported(device, opts) {
+    return (await remoteFeatures(device, opts)).thumbs;
   }
 
   /** Close every connection (end of a deployment, page left). */
@@ -411,7 +428,7 @@ export function createP2PUploader(deps = {}) {
     pool.clear();
   }
 
-  return { sendFileP2P, getThumbP2P, thumbsSupported, closeAll, openConnections: () => pool.size };
+  return { sendFileP2P, getThumbP2P, getMediaP2P, freezeP2P, remoteFeatures, thumbsSupported, closeAll, openConnections: () => pool.size };
 }
 
 /** Can this display receive remote uploads right now (website flag on + display's WebRTC service ready)? */

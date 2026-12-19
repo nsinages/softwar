@@ -21,6 +21,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -132,10 +133,13 @@ type fakeAPI struct {
 	lengths []int64
 	thumbs  map[string][]byte // GET /lan-thumb/<name> (Media-page previews)
 	thumbN  int
+	files   map[string][]byte // GET /media/<name>
+	frozen  string            // /lan-freeze state
+	lastFreeze map[string]any
 }
 
 func newFakeAPI(t *testing.T, media string) *fakeAPI {
-	a := &fakeAPI{saved: map[string][]byte{}, media: media, thumbs: map[string][]byte{}}
+	a := &fakeAPI{saved: map[string][]byte{}, media: media, thumbs: map[string][]byte{}, files: map[string][]byte{}}
 	a.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if name, ok := strings.CutPrefix(r.URL.Path, "/lan-thumb/"); ok && r.Method == http.MethodGet {
 			a.mu.Lock()
@@ -148,6 +152,51 @@ func newFakeAPI(t *testing.T, media string) *fakeAPI {
 			}
 			w.Header().Set("Content-Type", "image/jpeg")
 			_, _ = w.Write(jpg)
+			return
+		}
+		if name, ok := strings.CutPrefix(r.URL.Path, "/media/"); ok && r.Method == http.MethodGet {
+			a.mu.Lock()
+			data, found := a.files[name]
+			a.mu.Unlock()
+			if !found {
+				w.WriteHeader(404)
+				return
+			}
+			ct := "image/jpeg"
+			if strings.HasSuffix(name, ".mp4") {
+				ct = "video/mp4"
+			}
+			w.Header().Set("Content-Type", ct)
+			w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+			_, _ = w.Write(data)
+			return
+		}
+		if r.URL.Path == "/lan-freeze" {
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			if r.Method == http.MethodPost {
+				var body map[string]any
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				a.lastFreeze = body
+				if body["deviceId"] != testDevice {
+					w.WriteHeader(409)
+					_, _ = w.Write([]byte(`{"error":"different display"}`))
+					return
+				}
+				f, _ := body["file"].(string)
+				if f != "" && a.files[f] == nil {
+					w.WriteHeader(404)
+					fmt.Fprintf(w, `{"error":"\"%s\" is no longer on the display.","deviceId":%q}`, f, testDevice)
+					return
+				}
+				a.frozen = f
+			}
+			if a.frozen == "" {
+				fmt.Fprintf(w, `{"deviceId":%q,"file":null}`, testDevice)
+			} else {
+				fmt.Fprintf(w, `{"deviceId":%q,"file":%q}`, testDevice, a.frozen)
+			}
 			return
 		}
 		a.mu.Lock()

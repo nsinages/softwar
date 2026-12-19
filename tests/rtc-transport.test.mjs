@@ -283,6 +283,41 @@ test('previews: a damaged or missing chunk is refused, and a lost connection end
   await assert.rejects(pending, (e) => e instanceof RtcTransferError);
 });
 
+test('full files: a video arrives intact with progress; cancel stops the display; older displays refuse cleanly', async () => {
+  const video = new Uint8Array(crypto.randomBytes(1024 * 1024 + 99));
+  const c = await ready({ sim: { thumbs: {}, media: { 'v.mp4': { bytes: video, mime: 'video/mp4' } } } });
+  assert.equal(c.ch.supportsMedia(), true);
+  const seen = [];
+  const blob = await c.ch.getMedia('v.mp4', { onProgress: (got, total) => seen.push([got, total]) });
+  assert.equal(blob.type, 'video/mp4');
+  assert.deepEqual(new Uint8Array(await blob.arrayBuffer()), video);
+  assert.deepEqual(seen.at(-1), [video.length, video.length]);
+  assert.ok(seen.length > 50, 'progress per piece');
+  await assert.rejects(c.ch.getMedia('gone.mp4'), { reason: 'not-found' });
+  const ctrl = new AbortController();
+  const before = c.simulator.mediaChunksSent;
+  const p = c.ch.getMedia('v.mp4', { signal: ctrl.signal, onProgress: (got) => { if (got > 100_000) ctrl.abort(); } });
+  await assert.rejects(p, { reason: 'cancelled' });
+  await new Promise((r) => setTimeout(r, 100));
+  assert.ok(c.simulator.mediaChunksSent - before < 86, `display stopped after the cancel (${c.simulator.mediaChunksSent - before} of 86 pieces)`);
+  assert.equal((await send(c.ch, jpeg(3000))).ok, true, 'connection still usable');
+  const old = await ready({ sim: { thumbs: {} } });
+  await assert.rejects(old.ch.getMedia('v.mp4'), { reason: 'media-unsupported' });
+  await assert.rejects(old.ch.freeze(), { reason: 'media-unsupported' });
+});
+
+test('freeze over the connection: read, set, refuse a missing file, unfreeze', async () => {
+  const c = await ready({ sim: { media: { 'a.jpg': { bytes: new Uint8Array(5), mime: 'image/jpeg' } } } });
+  assert.deepEqual(await c.ch.freeze(), { ok: true, file: null });
+  assert.deepEqual(await c.ch.freeze({ set: true, file: 'a.jpg' }), { ok: true, file: 'a.jpg' });
+  assert.equal(c.simulator.frozen, 'a.jpg');
+  assert.deepEqual(await c.ch.freeze(), { ok: true, file: 'a.jpg' });
+  const missing = await c.ch.freeze({ set: true, file: 'b.jpg' });
+  assert.equal(missing.ok, false);
+  assert.match(missing.error, /no longer on the display/);
+  assert.deepEqual(await c.ch.freeze({ set: true, file: null }), { ok: true, file: null });
+});
+
 test('a lost connection mid-transfer fails the file (no silent retry) and later sends fail fast', async () => {
   const c = await ready({ sim: { behaviour: { closeAfterBytes: 100_000 } } });
   await assert.rejects(send(c.ch, jpeg(500_000)), (e) => e.reason === 'connection-lost' && e.started === true);
@@ -375,6 +410,19 @@ test('uploader previews: older display says unsupported; feature off never conne
   const before = w.peers.length;
   await assert.rejects(off.getThumbP2P(piDevice(DEV), 'a.jpg'), { reason: 'p2p-disabled' });
   assert.equal(w.peers.length, before);
+});
+
+test('uploader: full file and Freeze share the preview connection', async () => {
+  const pic = new Uint8Array(crypto.randomBytes(40_000));
+  const w = fakeWorld({ [DEV]: { simOpts: { thumbs: { 'a.jpg': pic }, media: { 'a.jpg': { bytes: pic, mime: 'image/jpeg' } } } } });
+  const up = createP2PUploader(w.deps);
+  assert.deepEqual(await up.remoteFeatures(piDevice(DEV)), { thumbs: true, media: true });
+  await up.getThumbP2P(piDevice(DEV), 'a.jpg');
+  const full = await up.getMediaP2P(piDevice(DEV), 'a.jpg');
+  assert.deepEqual(new Uint8Array(await full.arrayBuffer()), pic);
+  assert.deepEqual(await up.freezeP2P(piDevice(DEV), { set: true, file: 'a.jpg' }), { ok: true, file: 'a.jpg' });
+  assert.equal(w.peers.length, 1, 'one connection for previews, full file and Freeze');
+  up.closeAll();
 });
 
 test('17/18. legacy display or feature off: clear message, no connection attempted', async () => {

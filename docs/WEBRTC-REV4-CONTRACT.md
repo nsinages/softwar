@@ -462,6 +462,20 @@ same small JPEG the Pi makes for same-Wi-Fi previews (`lan_upload.py` `GET /lan-
 - The browser checks order, size and mime, and keeps the picture only in memory (blob: URL). The
   website never sees it. Previews open no lanes; lanes start with the first file.
 
+### 6.6c Full files and Freeze over the connection (service 1.0.5)
+
+The Pi's HELLO carries `"media": true, "freeze": true`; a browser sends these only then.
+
+- `{t:"media-get", id, name}` → `{t:"media", id, i, n, size, mime, data}` × n, same chunking as
+  §6.6b (12 KiB raw per chunk, `n = ceil(size / 12288)`), `mime` the media API's `image/*` or
+  `video/*`, `size` ≤ 200 MiB (else `reason: too-large`; bigger files only on the same Wi-Fi).
+  The Pi streams `GET <apiURL>/media/<name>` (never whole in memory), one file at a time per
+  connection (`busy`), and stops on `{t:"media-cancel", id}` or when the connection closes.
+- `{t:"freeze-get", id}` / `{t:"freeze-set", id, file|null}` → `{t:"freeze", id, ok:true, file}` or
+  `{t:"freeze", id, ok:false, error}`. The Pi calls its own `lan_upload.py` `/lan-freeze` on loopback
+  with its own device id, so the same checks apply and the choice stays in `data/freeze.json`
+  (never the website).
+
 ### 6.7 Reason codes
 
 - **Fatal, connection level** (send `error {fatal:true}`, then close): `bad-frame`,
