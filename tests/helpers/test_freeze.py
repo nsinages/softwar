@@ -32,7 +32,7 @@ class Sandbox(unittest.TestCase):
         self.media = self.dir / 'media'; self.media.mkdir()
         data = self.dir / 'data'; data.mkdir()
         (data / 'device_identity.json').write_text(json.dumps({'device_id': DEV}))
-        for f in ('a.jpg', 'b.png', 'clip.mp4'):
+        for f in ('a.jpg', 'b.png', 'clip.mp4', 'song.yt', 'old.m4v', 'notes.txt'):
             (self.media / f).write_bytes(b'x')
         self.saved = (lan.MEDIA_DIR, lan.FREEZE, lan.IDENTITY, player.MEDIA_DIR, player.FREEZE_JSON, player.log)
         lan.MEDIA_DIR, lan.FREEZE, lan.IDENTITY = self.media, data / 'freeze.json', data / 'device_identity.json'
@@ -65,12 +65,19 @@ class Api(Sandbox):
     def test_refuses_other_display_video_missing_and_bad_names(self):
         self.assertEqual(lan.freeze_request({'deviceId': 'ffffffffffffffff', 'file': 'a.jpg'})[0], 409)
         self.assertEqual(lan.freeze_request({'file': 'a.jpg'})[0], 409)
-        self.assertEqual(lan.freeze_request({'deviceId': DEV, 'file': 'clip.mp4'})[0], 400)
+        self.assertEqual(lan.freeze_request({'deviceId': DEV, 'file': 'old.m4v'})[0], 400)
+        self.assertEqual(lan.freeze_request({'deviceId': DEV, 'file': 'notes.txt'})[0], 400)
         self.assertEqual(lan.freeze_request({'deviceId': DEV, 'file': 'gone.jpg'})[0], 404)
         for bad in ('../x.jpg', 'a/b.jpg', '.hidden.jpg', '', 5, 'c:\\x.jpg'):
             self.assertIn(lan.freeze_request({'deviceId': DEV, 'file': bad})[0], (400,), bad)
         self.assertEqual(lan.freeze_request(['x'])[0], 400)
         self.assertFalse(self.freeze.exists())
+
+    def test_videos_and_youtube_links_can_be_frozen(self):
+        for name in ('clip.mp4', 'song.yt'):
+            status, r = lan.freeze_request({'deviceId': DEV, 'file': name})
+            self.assertEqual((status, r['file']), (200, name))
+            self.assertEqual(lan.frozen_file(), name)
 
     def test_deleted_image_is_not_reported_frozen(self):
         lan.freeze_request({'deviceId': DEV, 'file': 'a.jpg'})
@@ -145,6 +152,27 @@ class Player(Sandbox):
         for text in ('nope', '[]', json.dumps({'file': '../a.jpg'}), json.dumps({'file': 3})):
             self.freeze.write_text(text)
             self.assertIsNone(player.read_freeze(), text)
+
+    def test_frozen_video_plays_alone(self):
+        files = self.paths('a.jpg', 'b.png', 'clip.mp4')
+        self.assertEqual(player.choose_playlist(files, 'clip.mp4'), (self.paths('clip.mp4'), 'clip.mp4'))
+
+    def test_frozen_youtube_link_plays_its_downloaded_video(self):
+        video = os.path.join(str(self.dir), 'data', 'youtube', 'abc.mp4')
+
+        class Cache:
+            def resolve(self, link):
+                return video if link == os.path.join(player.MEDIA_DIR, 'song.yt') else None
+        saved = player.YT_CACHE
+        player.YT_CACHE = Cache()
+        try:
+            files = self.paths('a.jpg') + [video]
+            self.assertEqual(player.choose_playlist(files, 'song.yt'), ([video], 'song.yt'))
+            # not downloaded yet: normal playlist
+            player.YT_CACHE.resolve = lambda link: None
+            self.assertEqual(player.choose_playlist(files, 'song.yt'), (files, None))
+        finally:
+            player.YT_CACHE = saved
 
     def test_unfreezing_the_only_image_still_reloads(self):
         # main() compares (playlist, frozen): same single file, different freeze state → reload

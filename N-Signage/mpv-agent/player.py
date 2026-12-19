@@ -31,9 +31,10 @@ DISPLAY_JSON = os.path.join(DATA_DIR, "display.json")
 # durations.lua (same folder) reads it each time mpv opens a file, so it also holds on every loop.
 DURATIONS_JSON = os.path.join(DATA_DIR, "durations.json")
 DURATIONS_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "durations.lua")
-# Freeze: {"file": "<image name>"} saved by the Pi's API (lan_upload.py, /lan-freeze) when the owner
+# Freeze: {"file": "<media name>"} saved by the Pi's API (lan_upload.py, /lan-freeze) when the owner
 # presses Freeze on the website. While it names a file that is on the Pi, the display shows ONLY that
-# image (durations.lua holds it with no time limit); Unfreeze deletes the file and the playlist returns.
+# file: an image is held with no time limit (durations.lua), a video (or a YouTube link's downloaded
+# video) plays on repeat. Unfreeze deletes the file and the playlist returns.
 FREEZE_JSON = os.path.join(DATA_DIR, "freeze.json")
 
 WAYLAND_DISPLAY = os.environ.get("WAYLAND_DISPLAY", "wayland-0")
@@ -139,7 +140,10 @@ def choose_playlist(files, frozen):
     """(playlist, frozen name) to play: only the frozen file while it is on the Pi, else everything."""
     if frozen:
         path = os.path.join(MEDIA_DIR, frozen)
-        if path in files:
+        if frozen.lower().endswith(".yt"):
+            # YouTube link: its downloaded video is what is in the playlist (none until downloaded)
+            path = YT_CACHE.resolve(path) if YT_CACHE else None
+        if path and path in files:
             return [path], frozen
     return files, None
 

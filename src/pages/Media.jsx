@@ -494,7 +494,10 @@ export default function Media() {
               >
                 <Snowflake size={16} style={{ color: 'var(--info)', flexShrink: 0 }} />
                 <span style={{ flex: 1, minWidth: 200 }}>
-                  The display is frozen on <strong>{frozenFile}</strong>. It shows only this image until you unfreeze it.
+                  The display is frozen on <strong>{frozenFile}</strong>.{' '}
+                  {/\.(jpg|jpeg|png|gif|webp|bmp)$/i.test(frozenFile)
+                    ? 'It shows only this image until you unfreeze it.'
+                    : 'It plays only this video, on repeat, until you unfreeze it.'}
                 </span>
                 <button
                   className="btn btn-secondary btn-sm"
@@ -598,7 +601,7 @@ export default function Media() {
                 {previewMedia.filename || previewMedia.name}
               </span>
               <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', flexShrink: 0 }}>
-                {canFreeze && /\.(jpg|jpeg|png|gif|webp)$/i.test(previewMedia.filename || previewMedia.name) && (() => {
+                {canFreeze && /\.(jpg|jpeg|png|gif|webp|bmp|mp4|mkv|mov|avi|webm)$/i.test(previewMedia.filename || previewMedia.name) && (() => {
                   const name = previewMedia.filename || previewMedia.name;
                   const isFrozen = frozenFile === name;
                   return (
@@ -606,7 +609,7 @@ export default function Media() {
                       className={isFrozen ? 'btn btn-secondary btn-sm' : 'btn btn-primary btn-sm'}
                       onClick={() => handleFreeze(name, !isFrozen)}
                       disabled={Boolean(freezeBusy)}
-                      title={isFrozen ? 'Go back to the normal playlist on the display' : 'Show only this image on the display until you unfreeze it'}
+                      title={isFrozen ? 'Go back to the normal playlist on the display' : 'Show only this file on the display (a video plays on repeat) until you unfreeze it'}
                     >
                       {freezeBusy === name ? <Loader2 size={14} style={{ animation: 'spin 0.8s linear infinite' }} /> : <Snowflake size={14} />}
                       {isFrozen ? 'Unfreeze' : 'Freeze on display'}

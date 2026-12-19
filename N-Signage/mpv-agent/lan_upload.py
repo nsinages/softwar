@@ -13,7 +13,8 @@ and cached on the Pi, which the website loads directly once the browser has been
 local-network devices (Chrome "Local Network Access"), so the Media page shows pictures by itself.
 No tunnel and no cloud storage are involved: the bytes go phone/PC -> Pi over the Wi-Fi only.
 
-Freeze (/lan-freeze): the website's Freeze button makes the display show ONE image until Unfreeze.
+Freeze (/lan-freeze): the website's Freeze button makes the display show ONE image, or play ONE
+video (also a YouTube link) on repeat, until Unfreeze.
 The choice is kept only on this Pi (data/freeze.json, never in the cloud database); player.py and
 durations.lua read it. GET says what is frozen; POST {"deviceId", "file"} sets it (file null =
 unfreeze). The website calls it directly (Local Network Access) or through this page's window
@@ -26,8 +27,8 @@ Safety:
   - It reports this Pi's device id so the website can refuse a different Pi at the same IP.
   - Strict CSP, no framing.
   - /lan-freeze POST: refused from other websites (Origin must be the N-Signage website or this
-    page), and when the device id sent does not match this Pi. Only an image that is on the Pi
-    can be frozen.
+    page), and when the device id sent does not match this Pi. Only an image or video that is
+    on the Pi can be frozen.
 
 Install (MPV Pi, guide layout): copy next to app.py (/home/ns/n-signage/app/lan_upload.py) and
 add to app.py after `app = Flask(__name__)`:
@@ -63,6 +64,8 @@ THUMB_SIZE = 480                    # longest side, pixels
 THUMB_KEEP_DAYS = 30
 VIDEO_EXT = {'.mp4', '.m4v', '.mov', '.mkv', '.webm', '.avi'}
 IMAGE_EXT = {'.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp'}
+# What can be frozen: images, videos the player plays, and YouTube links (their downloaded video).
+FREEZE_EXT = IMAGE_EXT | {'.mp4', '.mkv', '.mov', '.avi', '.webm', '.yt'}
 _thumb_lock = threading.Lock()      # one ffmpeg at a time: the Pi is also playing video
 
 PAGE = r"""<!doctype html>
@@ -384,12 +387,12 @@ def _valid_name(name):
 
 
 def frozen_file():
-    """Image the display is frozen on, or None. A freeze whose image was deleted counts as none."""
+    """File the display is frozen on, or None. A freeze whose file was deleted counts as none."""
     try:
         name = json.loads(FREEZE.read_text()).get('file')
     except (OSError, ValueError, AttributeError):
         return None
-    if not _valid_name(name) or Path(name).suffix.lower() not in IMAGE_EXT or not (MEDIA_DIR / name).is_file():
+    if not _valid_name(name) or Path(name).suffix.lower() not in FREEZE_EXT or not (MEDIA_DIR / name).is_file():
         return None
     return name
 
@@ -424,8 +427,8 @@ def freeze_request(body):
     if name is None:
         set_freeze(None)
         return 200, {'ok': True, 'deviceId': me, 'file': None}
-    if not _valid_name(name) or Path(name).suffix.lower() not in IMAGE_EXT:
-        return 400, {'error': 'Only an image can be frozen.', 'deviceId': me}
+    if not _valid_name(name) or Path(name).suffix.lower() not in FREEZE_EXT:
+        return 400, {'error': 'Only an image or a video can be frozen.', 'deviceId': me}
     if not (MEDIA_DIR / name).is_file():
         return 404, {'error': f'"{name}" is no longer on the display.', 'deviceId': me}
     set_freeze(name)

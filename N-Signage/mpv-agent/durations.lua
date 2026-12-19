@@ -11,7 +11,8 @@
 --
 -- Freeze: while data/freeze.json names the image being opened ({"file": "<name>"}), it gets no
 -- time limit ("inf"), so the display holds it until the owner presses Unfreeze. player.py then
--- reloads the playlist and this hook gives the image its normal time again.
+-- reloads the playlist and this hook gives the image its normal time again. A frozen video is the
+-- only playlist entry, so --loop-playlist repeats it (the image time set here does not affect it).
 --
 -- player.py starts mpv with:
 --   --script=<this file> --script-opts=nsdurations-file=/home/ns/n-signage/data/durations.json,nsdurations-freeze=/home/ns/n-signage/data/freeze.json

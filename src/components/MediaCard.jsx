@@ -21,6 +21,8 @@ import { getThumbnail, cachedThumbnail } from '../api/thumbApi';
 const IMAGE_EXTS = /\.(jpg|jpeg|png|gif|webp)$/i;
 const VIDEO_EXTS = /\.(mp4|m4v|webm|mov)$/i;
 const YOUTUBE_EXT = /\.yt$/i;
+// Files the display can freeze on (same list as FREEZE_EXT in the Pi's lan_upload.py)
+const FREEZABLE = /\.(jpg|jpeg|png|gif|webp|bmp|mp4|mkv|mov|avi|webm|yt)$/i;
 
 function getMediaType(filename) {
   if (IMAGE_EXTS.test(filename)) return 'image';
@@ -363,13 +365,15 @@ export default function MediaCard({ media, device, isCurrent, onDelete, onPrevie
           </div>
 
           <div style={{ display: 'flex', gap: '2px' }}>
-            {mediaType === 'image' && onFreeze && (
+            {FREEZABLE.test(filename) && onFreeze && (
               <button
                 className="btn btn-ghost btn-icon btn-sm"
                 onClick={() => onFreeze(filename, !frozen)}
                 disabled={freezeBusy}
-                title={frozen ? 'Unfreeze: go back to the normal playlist' : 'Freeze: show only this image on the display'}
-                aria-label={frozen ? 'Unfreeze display' : 'Freeze display on this image'}
+                title={frozen
+                  ? 'Unfreeze: go back to the normal playlist'
+                  : mediaType === 'image' ? 'Freeze: show only this image on the display' : 'Freeze: play only this video on the display, on repeat'}
+                aria-label={frozen ? 'Unfreeze display' : `Freeze display on this ${mediaType === 'image' ? 'image' : 'video'}`}
                 aria-pressed={frozen}
                 style={frozen ? { color: 'var(--info)', background: 'var(--info-subtle)' } : undefined}
               >
