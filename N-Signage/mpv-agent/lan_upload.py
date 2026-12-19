@@ -51,6 +51,9 @@ ALLOWED_ORIGINS = (
     'https://software.nsinages.in',
     'http://localhost:5173',   # website dev server on the staff PC
 )
+# Website dev server on the staff PC, on any port (Vite picks 5174, 5175... when 5173 is busy).
+# Only a program on the same computer as the browser can have this origin.
+LOCAL_DEV_RX = re.compile(r'^http://(localhost|127\.0\.0\.1)(:\d{1,5})?$')
 DEVICE_RX = re.compile(r'^[0-9a-f]{16}$')
 MEDIA_DIR = Path('/home/ns/n-signage/media')
 THUMB_DIR = Path('/home/ns/n-signage/data/thumbs')
@@ -91,7 +94,8 @@ PAGE = r"""<!doctype html>
   function say(text, cls) { msg.textContent = text; msg.className = cls || ''; }
   function tell(data) { try { window.opener.postMessage(data, parentOrigin); } catch (e) {} }
 
-  if (!window.opener || allowed.indexOf(parentOrigin) < 0) {
+  var localDev = /^http:\/\/(localhost|127\.0\.0\.1)(:\d{1,5})?$/.test(parentOrigin);
+  if (!window.opener || (allowed.indexOf(parentOrigin) < 0 && !localDev)) {
     say('Open this page from the N-Signage website (Upload Media).', 'err');
     sub.textContent = '';
     return;
@@ -406,7 +410,7 @@ def _origin_allowed(origin):
     # display through a visitor's browser). No Origin = a tool on the network, like /api/upload.
     if not origin:
         return True
-    return origin in ALLOWED_ORIGINS or origin == f'http://{request.host}'
+    return origin in ALLOWED_ORIGINS or bool(LOCAL_DEV_RX.fullmatch(origin)) or origin == f'http://{request.host}'
 
 
 def freeze_request(body):

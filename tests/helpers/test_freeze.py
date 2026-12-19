@@ -99,6 +99,15 @@ class Api(Sandbox):
         self.assertEqual(r.status_code, 403)
         self.assertFalse(self.freeze.exists())
 
+    def test_local_dev_server_on_any_port_is_allowed(self):
+        c = self.client()
+        for origin in ('http://localhost:5174', 'http://127.0.0.1:5175', 'http://localhost'):
+            r = c.post('/lan-freeze', data=json.dumps({'deviceId': DEV, 'file': 'a.jpg'}), headers={'Origin': origin})
+            self.assertEqual(r.status_code, 200, origin)
+        for origin in ('http://localhost.evil.example', 'https://localhost:5174.evil.example', 'http://192.168.1.5:5174'):
+            r = c.post('/lan-freeze', data=json.dumps({'deviceId': DEV, 'file': 'a.jpg'}), headers={'Origin': origin})
+            self.assertEqual(r.status_code, 403, origin)
+
     def test_bad_json(self):
         r = self.client().post('/lan-freeze', data='{nope', headers={'Origin': 'https://software.nsinages.in'})
         self.assertEqual(r.status_code, 400)
