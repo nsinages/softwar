@@ -32,6 +32,16 @@ class FakeChannel extends EventTarget {
     this.sentFrames += 1;
     this.bufferedAmount += copy.length;
     this.maxBuffered = Math.max(this.maxBuffered, this.bufferedAmount);
+    this.totalSent = (this.totalSent || 0) + copy.length;
+    // freezeAfterBytes: the link dies silently (nothing drains or arrives any more)
+    if (this.opts.freezeAfterBytes != null && this.totalSent > this.opts.freezeAfterBytes) return;
+    // bytesPerMs: one serial link of that speed: every frame queues behind the earlier ones (a slow 4G uplink)
+    let delay = this.opts.drainDelayMs;
+    if (this.opts.bytesPerMs) {
+      const now = Date.now();
+      this.busyUntil = Math.max(this.busyUntil || now, now) + copy.length / this.opts.bytesPerMs;
+      delay = this.busyUntil - now;
+    }
     setTimeout(() => {
       const before = this.bufferedAmount;
       this.bufferedAmount -= copy.length;
@@ -42,7 +52,7 @@ class FakeChannel extends EventTarget {
       const ev = new Event('message');
       ev.data = copy.buffer;
       this.peer.dispatchEvent(ev);
-    }, this.opts.drainDelayMs);
+    }, delay);
   }
 
   close() {
@@ -54,10 +64,13 @@ class FakeChannel extends EventTarget {
   }
 }
 
-/** Two connected channel ends: [browserEnd, piEnd]. drainDelayMs simulates a slow link. */
-export function channelPair({ drainDelayMs = 0, maxMessage = 262144 } = {}) {
-  const a = new FakeChannel('ns-upload-1', { drainDelayMs, maxMessage });
-  const b = new FakeChannel('ns-upload-1', { drainDelayMs, maxMessage });
+/**
+ * Two connected channel ends: [browserEnd, piEnd]. drainDelayMs simulates a slow link (frames in
+ * parallel); bytesPerMs a serial link of that speed; freezeAfterBytes a link that silently dies.
+ */
+export function channelPair({ drainDelayMs = 0, maxMessage = 262144, bytesPerMs = 0, freezeAfterBytes = null } = {}) {
+  const a = new FakeChannel('ns-upload-1', { drainDelayMs, maxMessage, bytesPerMs, freezeAfterBytes });
+  const b = new FakeChannel('ns-upload-1', { drainDelayMs, maxMessage, bytesPerMs });
   a.peer = b;
   b.peer = a;
   return [a, b];
