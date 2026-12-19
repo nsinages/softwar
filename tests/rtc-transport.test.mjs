@@ -181,6 +181,20 @@ test('timeouts: a display that stops acknowledging, or never accepts, ends the t
   assert.equal(c.simulator.discarded, 1, 'the browser told the display to discard the partial file');
 });
 
+test('slow link: replies queued behind the file never count as a lost display (real phone upload failed at ~20 s)', async () => {
+  // 200 KB/s serial link: pings and pongs wait behind ~600 KB of file data (~3 s), far longer than
+  // 3 missed pongs (ping every 150 ms; one 64 KB frame takes ~330 ms). The data keeps leaving the browser, so the display is alive.
+  const c = await ready({ sim: { window: 4 * 1024 * 1024, ackEvery: 1024 * 1024 }, link: { bytesPerMs: 200 }, timeouts: { ping: 150, ackStall: 1000 } });
+  const r = await send(c.ch, jpeg(600_000));
+  assert.equal(r.ok, true);
+  assert.equal(c.simulator.saved.length, 1);
+});
+
+test('dead link: when nothing leaves the browser any more, missed pongs still end the transfer', async () => {
+  const c = await ready({ sim: { window: 4 * 1024 * 1024 }, link: { freezeAfterBytes: 200_000 }, timeouts: { ping: 50, ackStall: 5000 } });
+  await assert.rejects(send(c.ch, jpeg(600_000)), (e) => e.reason === 'connection-lost' && e.started === true);
+});
+
 test('a lost connection mid-transfer fails the file (no silent retry) and later sends fail fast', async () => {
   const c = await ready({ sim: { behaviour: { closeAfterBytes: 100_000 } } });
   await assert.rejects(send(c.ch, jpeg(500_000)), (e) => e.reason === 'connection-lost' && e.started === true);

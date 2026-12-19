@@ -60,6 +60,8 @@ export class RtcUploadChannel {
     this.waiters = new Set();
     this.missedPongs = 0;
     this.pingN = 0;
+    this.queued = 0;             // bytes handed to dc.send (drained = queued - dc.bufferedAmount)
+    this.drainMark = 0;
     this.helloMsg = null;
 
     try { dc.binaryType = 'arraybuffer'; } catch { /* mock */ }
@@ -103,10 +105,25 @@ export class RtcUploadChannel {
   _send(frame) {
     if (this.closed || this.dc.readyState !== 'open') throw new RtcTransferError('connection-lost', 'The direct connection to the display is closed.');
     this.dc.send(frame);
+    this.queued += frame.byteLength ?? frame.length ?? 0;
+  }
+
+  /**
+   * Bytes that have left the browser. The DataChannel only drains when the display's SCTP stack
+   * confirms receipt, so progress here proves the display is alive even while its pongs and acks
+   * still wait behind the file data on a slow (mobile) link.
+   */
+  _drained() {
+    return this.queued - (Number(this.dc.bufferedAmount) || 0);
   }
 
   _ping() {
     if (this.closed) return;
+    const drained = this._drained();
+    if (drained > this.drainMark) {
+      this.drainMark = drained;
+      this.missedPongs = 0;
+    }
     if (this.missedPongs >= MAX_MISSED_PONGS) {
       this._lost('connection-lost', 'The display stopped answering over the direct connection.');
       return;
@@ -231,6 +248,32 @@ export class RtcUploadChannel {
     });
   }
 
+  /**
+   * _waitFor with the stall timeout counted from the last sign of progress: an ack, or bytes leaving
+   * the browser. A slow link is never "stalled" while data still moves; a dead one is, after ackStall.
+   */
+  async _waitProgress(cond, message, { signal, tr }) {
+    const stall = this.timeouts.ackStall;
+    let drained = this._drained();
+    let acked = tr.acked;
+    let since = Date.now();
+    for (;;) {
+      try {
+        return await this._waitFor(cond, Math.max(1, Math.min(stall, since + stall - Date.now())), 'transfer-stalled', message, { signal, tr });
+      } catch (err) {
+        if (err?.reason !== 'transfer-stalled') throw err;
+        const nowDrained = this._drained();
+        if (nowDrained > drained || tr.acked > acked) {
+          drained = nowDrained;
+          acked = tr.acked;
+          since = Date.now();
+          continue;
+        }
+        throw err;
+      }
+    }
+  }
+
   // ---- file transfer ------------------------------------------------------------------
 
   /**
@@ -260,11 +303,11 @@ export class RtcUploadChannel {
         for (let p = 0; p < slice.length; p += per) {
           const piece = slice.subarray(p, Math.min(slice.length, p + per));
           // application window: unacknowledged bytes stay ≤ window
-          await this._waitFor(() => tr.sent - tr.acked + piece.length <= tr.window, this.timeouts.ackStall,
-            'transfer-stalled', 'The display stopped confirming received data.', { signal, tr });
+          await this._waitProgress(() => tr.sent - tr.acked + piece.length <= tr.window,
+            'The display stopped confirming received data.', { signal, tr });
           // DataChannel buffer
-          await this._waitFor(() => this.dc.bufferedAmount <= BUFFER_HIGH, this.timeouts.ackStall,
-            'transfer-stalled', 'The connection to the display stopped sending.', { signal, tr });
+          await this._waitProgress(() => this.dc.bufferedAmount <= BUFFER_HIGH,
+            'The connection to the display stopped sending.', { signal, tr });
           const last = tr.sent + piece.length === size;
           this._send(encodeData(tr.xfer, tr.seq, piece, last));
           tr.seq += 1;
