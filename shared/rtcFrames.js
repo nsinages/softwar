@@ -14,7 +14,7 @@
 //   2       4     xfer   u32   big-endian. 0 = connection-level CTRL; 1..2^32-1 = a file transfer
 //   6       ...   payload
 //
-//   CTRL payload: UTF-8 JSON object, ≤ 4096 bytes, always with a string field "t".
+//   CTRL payload: UTF-8 JSON object, ≤ 20480 bytes (a lane offer carries an SDP), always with a string field "t".
 //   DATA payload: u32 big-endian sequence number (0, 1, 2, … per transfer), then 1..N file bytes.
 //
 // The header layout is the one already used by experiments/webrtc-phase0 (frames.go).
@@ -22,6 +22,10 @@
 
 export const RTC_PROTOCOL = 1;
 export const RTC_CHANNEL_LABEL = 'ns-upload-1';
+/** Extra connections ("lanes", display service 1.0.3+): DATA frames only, set up over the main channel. */
+export const RTC_LANE_LABEL = 'ns-upload-lane';
+/** Channels per session the website uses (main + lanes), never more than the display announces. */
+export const MAX_LANES = 6;
 export const RTC_SERVICE = 'n-signage-rtc';
 
 export const T_CTRL = 0x01;
@@ -35,7 +39,7 @@ export const DATA_OVERHEAD = HEADER_BYTES + SEQ_BYTES;
 export const MAX_FRAME = 65536;
 /** Smallest frame size a peer may announce (keeps per-frame overhead sane). */
 export const MIN_FRAME = 16384;
-export const MAX_CTRL_JSON = 4096;
+export const MAX_CTRL_JSON = 20480;
 
 const MiB = 1024 * 1024;
 /**

@@ -5,7 +5,7 @@
 // about NAT traversal, Pion interoperability or the real Pi. Those need the hardware test (§12).
 import crypto from 'node:crypto';
 import {
-  RTC_PROTOCOL, RTC_SERVICE, MAX_FRAME, encodeCtrl, decodeFrame, proofInput, MAX_FILE_BYTES, FrameError,
+  RTC_PROTOCOL, RTC_SERVICE, MAX_FRAME, encodeCtrl, decodeFrame, proofInput, MAX_FILE_BYTES, FrameError, dataBytesPerFrame,
 } from '../../shared/rtcFrames.js';
 import { mediaTypeOf } from '../../shared/mediaTypes.js';
 
@@ -83,11 +83,13 @@ const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
 /**
  * behaviour flags (all optional) to provoke failures:
  *   wrongDeviceId, badProof, noHello, wrongSession, rejectReason, noAcks, closeAfterBytes,
- *   corruptSha, wrongSize, processingFail, statusCount
+ *   corruptSha, wrongSize, processingFail, statusCount, refuseLanes
+ * lanes > 1: announce lanes (display service 1.0.3) and accept striped files (frame i at i × per,
+ * any order, duplicates ignored) on the main channel and on channels given to addLane().
  */
 export class PiSimulator {
   constructor(channel, { deviceId, sessionId, proofNonce, freeBytes = 10 * 1024 ** 3, window = 1024 * 1024, ackEvery = 256 * 1024,
-    maxFrame = MAX_FRAME, existing = [], behaviour = {} } = {}) {
+    maxFrame = MAX_FRAME, existing = [], behaviour = {}, lanes = 1 } = {}) {
     // contract §6.6: ack at least every window/2 bytes (otherwise a small window deadlocks)
     Object.assign(this, { channel, deviceId, sessionId, proofNonce, freeBytes, window, ackEvery: Math.min(ackEvery, Math.floor(window / 2)), maxFrame, behaviour });
     this.helloDone = false;
@@ -98,6 +100,9 @@ export class PiSimulator {
     this.errors = [];
     this.maxUnacked = 0;
     this.maxFrameSeen = 0;
+    this.lanes = lanes;
+    this.laneFrames = [];  // DATA frames received per lane channel
+    this.duplicates = 0;
     channel.addEventListener('message', (e) => this.receive(e.data));
   }
 
@@ -138,9 +143,14 @@ export class PiSimulator {
         sessionId: this.behaviour.wrongSession || this.sessionId,
         proof: this.behaviour.badProof ? 'A'.repeat(43) : this.proofNonce,
         maxFrame: this.maxFrame, maxFileBytes: MAX_FILE_BYTES, freeBytes: this.freeBytes, window: this.window,
+        ...(this.lanes > 1 ? { lanes: this.lanes } : {}),
       });
     }
     if (m.t === 'ping') return this.send({ t: 'pong', n: m.n });
+    if (m.t === 'lane-offer') {
+      if (this.lanes < 2 || this.behaviour.refuseLanes) return this.send({ t: 'lane-refused', lane: m.lane });
+      return this.send({ t: 'lane-answer', lane: m.lane, sdp: `v=0 simulated answer for lane ${m.lane}` });
+    }
     if (m.t === 'bye') return this.channel.close();
     return undefined;
   }
@@ -155,6 +165,7 @@ export class PiSimulator {
       if (m.size > this.freeBytes) return this.send({ t: 'file-reject', reason: 'insufficient-storage' }, xfer);
       if (!/^[a-f0-9]{64}$/.test(String(m.sha256))) return this.send({ t: 'file-reject', reason: 'protocol' }, xfer);
       this.cur = { xfer, name: m.name, size: m.size, sha256: m.sha256, mime: m.mime, chunks: [], received: 0, acked: 0, seq: 0 };
+      if (m.striped === true && this.lanes > 1) Object.assign(this.cur, { striped: true, per: dataBytesPerFrame(this.maxFrame), parts: new Map() });
       return this.send({ t: 'file-accept', window: this.window }, xfer);
     }
     if (m.t === 'cancel' && this.cur?.xfer === xfer) {
@@ -165,9 +176,45 @@ export class PiSimulator {
     return undefined;
   }
 
+  /** A lane channel (the Pi end of a channelPair): DATA frames only, for the current striped file. */
+  addLane(channel) {
+    const i = this.laneFrames.push(0) - 1;
+    channel.addEventListener('message', (e) => {
+      const f = decodeFrame(e.data, this.maxFrame);
+      if (f.type !== 'data') { this.errors.push('ctrl-on-lane'); channel.close(); return; }
+      this.laneFrames[i] += 1;
+      if (this.cur?.striped && f.xfer === this.cur.xfer) this.data(f);
+    });
+  }
+
+  stripedData(f) {
+    const c = this.cur;
+    const frames = Math.ceil(c.size / c.per);
+    const want = f.seq === frames - 1 ? c.size - f.seq * c.per : c.per;
+    if (f.seq >= frames || f.bytes.length !== want) {
+      this.errors.push('bad-sequence');
+      this.cur = null;
+      this.discarded += 1;
+      return this.send({ t: 'result', ok: false, reason: 'bad-sequence' }, f.xfer);
+    }
+    if (c.parts.has(f.seq)) { this.duplicates += 1; return undefined; }
+    c.parts.set(f.seq, Buffer.from(f.bytes));
+    c.received += f.bytes.length;
+    this.maxUnacked = Math.max(this.maxUnacked, c.received - c.acked);
+    const done = c.received === c.size;
+    if (!this.behaviour.noAcks && (c.received - c.acked >= this.ackEvery || done)) {
+      c.acked = c.received;
+      this.send({ t: 'ack', received: c.received }, f.xfer);
+    }
+    if (!done) return undefined;
+    c.chunks = [...c.parts.keys()].sort((a, b) => a - b).map((k) => c.parts.get(k));
+    return this.finish(c, f.xfer);
+  }
+
   data(f) {
     const c = this.cur;
     if (!c || f.xfer !== c.xfer) return this.fatal('protocol');
+    if (c.striped) return this.stripedData(f);
     if (f.seq !== c.seq) {
       this.errors.push('bad-sequence');
       this.cur = null;
@@ -194,6 +241,11 @@ export class PiSimulator {
       this.send({ t: 'ack', received: c.received }, f.xfer);
     }
     if (!f.end) return undefined;
+    return this.finish(c, f.xfer);
+  }
+
+  finish(c, xfer) {
+    const f = { xfer };
     this.cur = null;
     const bytes = Buffer.concat(c.chunks);
     if (bytes.length !== c.size) { this.discarded += 1; return this.send({ t: 'result', ok: false, reason: 'size-mismatch' }, f.xfer); }
@@ -280,6 +332,17 @@ export function fakeWorld(pis = {}) {
       setTimeout(() => { this.iceGatheringState = 'complete'; this.dispatchEvent(new Event('icegatheringstatechange')); }, 2);
     }
     async setRemoteDescription(d) {
+      const lane = /simulated answer for lane (\d+)/.exec(d.sdp);
+      if (lane) { // a lane answered over the main channel: connect it to that display's simulator
+        const sim = sims.at(-1);
+        setTimeout(() => {
+          this.connectionState = 'connected';
+          sim.addLane(this.remote);
+          this.local.readyState = 'open';
+          this.local.dispatchEvent(new Event('open'));
+        }, 3);
+        return;
+      }
       const id = /a=x-session:(\S+)/.exec(d.sdp)?.[1];
       const s = sessions.get(id);
       const cfg = pis[s.deviceId] || {};

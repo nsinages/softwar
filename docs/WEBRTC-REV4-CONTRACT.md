@@ -283,7 +283,7 @@ offset  size  field
 6       …     payload
 ```
 
-- **CTRL payload.** A UTF-8 JSON object, 2–4096 bytes, always with a string field `t`. Unknown
+- **CTRL payload.** A UTF-8 JSON object, 2–20480 bytes (4096 before service 1.0.3; raised so a lane offer/answer with its SDP fits), always with a string field `t`. Unknown
   fields MUST be ignored. Unknown `t` on `xfer = 0` MUST be ignored. Unknown `t` on a transfer
   SHOULD be ignored.
 - **DATA payload.** A `u32` sequence number, then 1…N file bytes. Sequence numbers start at 0
@@ -412,11 +412,35 @@ because every session has a new id, nonce and DTLS fingerprints.
 | Browser stops queueing while `bufferedAmount` > | 1 MiB; resumes on `bufferedamountlow` (threshold 256 KiB) |
 | Unacknowledged window | from `file-accept` / HELLO, clamped 64 KiB … 16 MiB |
 | Pi ack interval | ≤ min(window/2, 1 MiB) |
-| Ping | the browser sends `ping` every 5 s and gives up after 3 unanswered (any received frame counts as alive). The Pi MUST answer `pong` immediately and MAY ping too |
+| Ping | the browser sends `ping` every 5 s and gives up after 3 unanswered (any received frame, or file bytes leaving the browser's DataChannel buffers, counts as alive: on a slow link pongs wait behind the file data). The Pi MUST answer `pong` immediately and MAY ping too |
 | Browser timeouts | HELLO 8 s · `file-accept` 15 s · no ack progress 30 s · result 180 s after END (reset by each `status`) |
 | Pi idle timeout | close the peer after 60 s without a `file-start` or DATA (the browser closes idle connections after 45 s) |
 | Pi resources | at most **2** simultaneous peer connections and 1 active transfer per connection; refuse further offers with `rtc-answer error busy` |
 | Max file | 523 239 424 bytes (500 MiB − 1 MiB, because Flask's `MAX_CONTENT_LENGTH` is 500 MiB including multipart overhead) |
+
+### 6.6a Lanes: several connections for one file (service 1.0.3, website 3.3.5)
+
+One SCTP association slows down hard on every lost packet; over a mobile network with 1–2 % loss
+a single connection reaches only ~50 KB/s. Measured on a Pi 3B+ with 2 % loss + 75 ms added: one
+connection 34–71 KB/s, six connections ~490 KB/s (12 MB in 25 s instead of 2 min 53 s).
+
+- The Pi's HELLO announces `"lanes": N` (1.0.3: 6 = main channel + 5 lanes). A display without the
+  field gets the unchanged sequential protocol.
+- After HELLO the browser MAY send, on the main channel (xfer 0), `{t:"lane-offer", lane:n, sdp}`
+  for n = 1 … N−1. The Pi answers `{t:"lane-answer", lane:n, sdp}` (vanilla ICE, same SDP rules and
+  STUN servers as the session) or `{t:"lane-refused", lane:n}`. No website request is involved; the
+  SDPs travel inside the authenticated, DTLS-protected main channel.
+- A lane is its own RTCPeerConnection with one reliable, ordered DataChannel labelled
+  `ns-upload-lane`. It carries **DATA frames only**; any CTRL frame closes that lane. Acks, status
+  and results stay on the main channel. A lane failing never fails the session.
+- `file-start` with `"striped": true` (only toward a Pi that announced lanes): DATA frame `seq` is
+  the frame index i; its payload is exactly `per = MAX_FRAME − 10` bytes except the last frame
+  (`size − i·per`); the Pi stores it at offset `i·per`. Frames arrive in any order on any channel;
+  a frame received twice is ignored; any other length is `bad-sequence`. The END flag is ignored —
+  the file is complete when every frame arrived. The Pi then hashes the stored file (SHA-256) and
+  continues exactly as in 6.5. Acks report the number of distinct bytes received.
+- When a lane closes, the browser sends that lane's frames of the current file again on the other
+  channels. Lanes open in the background: a file starts on the main channel at once.
 
 ### 6.7 Reason codes
 

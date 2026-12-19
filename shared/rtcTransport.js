@@ -62,6 +62,9 @@ export class RtcUploadChannel {
     this.pingN = 0;
     this.queued = 0;             // bytes handed to dc.send (drained = queued - dc.bufferedAmount)
     this.drainMark = 0;
+    this.lanes = [];             // extra channels carrying DATA frames (see addLane)
+    this.laneDrained = 0;        // bytes that left on lanes that are gone
+    this.laneWaits = new Map();  // lane number -> pending lane-offer
     this.helloMsg = null;
 
     try { dc.binaryType = 'arraybuffer'; } catch { /* mock */ }
@@ -96,6 +99,95 @@ export class RtcUploadChannel {
     return this.hello;
   }
 
+  // ---- lanes: extra peer connections for one striped file (display service 1.0.3+) ------------
+
+  /** Channels the display accepts per session (1 = no lanes: an older display). */
+  laneCapacity() {
+    const n = this.helloMsg?.lanes;
+    return Number.isInteger(n) && n >= 1 && n <= 16 ? n : 1;
+  }
+
+  /** Send a lane offer over this (authenticated) channel; resolves with the display's answer SDP. */
+  requestLane(n, sdp, timeoutMs = 15000) {
+    return new Promise((resolve, reject) => {
+      if (this.closed) { reject(new RtcTransferError('connection-lost', 'closed')); return; }
+      const timer = setTimeout(() => { this.laneWaits.delete(n); reject(new RtcTransferError('lane-timeout', 'The display did not answer the lane offer.')); }, timeoutMs);
+      this.laneWaits.set(n, {
+        resolve: (v) => { clearTimeout(timer); resolve(v); },
+        reject: (e) => { clearTimeout(timer); reject(e); },
+      });
+      try {
+        this._send(encodeCtrl({ t: 'lane-offer', lane: n, sdp }));
+      } catch (err) {
+        this.laneWaits.get(n)?.reject(err);
+        this.laneWaits.delete(n);
+      }
+    });
+  }
+
+  /** Use an OPEN lane DataChannel for DATA frames from now on (also in the middle of a file). */
+  addLane(dc) {
+    if (this.closed || dc.readyState !== 'open') {
+      try { dc.close(); } catch { /* ignore */ }
+      return false;
+    }
+    const lane = { dc, queued: 0, seqs: [], dead: false };
+    try { dc.binaryType = 'arraybuffer'; } catch { /* mock */ }
+    try { dc.bufferedAmountLowThreshold = BUFFER_LOW; } catch { /* mock */ }
+    lane.onLow = () => this._wake();
+    lane.onClose = () => this._laneLost(lane);
+    dc.addEventListener('bufferedamountlow', lane.onLow);
+    dc.addEventListener('close', lane.onClose);
+    dc.addEventListener('error', lane.onClose);
+    this.lanes.push(lane);
+    this._wake();
+    return true;
+  }
+
+  openLanes() { return this.lanes.length; }
+
+  /** A lane closed: its frames of the running file are presumed lost and sent again elsewhere. */
+  _laneLost(lane) {
+    if (lane.dead) return;
+    lane.dead = true;
+    lane.dc.removeEventListener('bufferedamountlow', lane.onLow);
+    lane.dc.removeEventListener('close', lane.onClose);
+    lane.dc.removeEventListener('error', lane.onClose);
+    this.laneDrained += lane.queued - (Number(lane.dc.bufferedAmount) || 0);
+    try { lane.dc.close(); } catch { /* ignore */ }
+    this.lanes = this.lanes.filter((l) => l !== lane);
+    const tr = this.active;
+    if (tr?.striped && lane.xfer === tr.xfer) {
+      for (const seq of lane.seqs) {
+        tr.resend.push(seq);
+        tr.sent -= tr.frameLen(seq);
+      }
+    }
+    lane.seqs = [];
+    this._wake();
+  }
+
+  /**
+   * The least-loaded open channel with room in its buffer: null = the main channel, a lane object,
+   * or undefined when every channel is full.
+   */
+  _pickChannel() {
+    let pick;
+    let best = Infinity;
+    if (this.dc.readyState === 'open' && this.dc.bufferedAmount <= BUFFER_HIGH) {
+      pick = null;
+      best = this.dc.bufferedAmount;
+    }
+    for (const lane of this.lanes) {
+      const a = lane.dc.bufferedAmount;
+      if (lane.dc.readyState === 'open' && a <= BUFFER_HIGH && a < best) {
+        pick = lane;
+        best = a;
+      }
+    }
+    return pick;
+  }
+
   close(reason = 'done') {
     if (this.closed) return;
     try { this._send(encodeCtrl({ t: 'bye', reason })); } catch { /* already closed */ }
@@ -114,7 +206,9 @@ export class RtcUploadChannel {
    * still wait behind the file data on a slow (mobile) link.
    */
   _drained() {
-    return this.queued - (Number(this.dc.bufferedAmount) || 0);
+    let n = this.queued - (Number(this.dc.bufferedAmount) || 0) + this.laneDrained;
+    for (const l of this.lanes) n += l.queued - (Number(l.dc.bufferedAmount) || 0);
+    return n;
   }
 
   _ping() {
@@ -147,6 +241,9 @@ export class RtcUploadChannel {
     this.dc.removeEventListener('error', this._onClose);
     this.dc.removeEventListener('bufferedamountlow', this._onLow);
     try { this.dc.close(); } catch { /* ignore */ }
+    for (const lane of [...this.lanes]) this._laneLost(lane);
+    for (const w of this.laneWaits.values()) w.reject(new RtcTransferError(reason, message));
+    this.laneWaits.clear();
     this._wake();
   }
 
@@ -167,6 +264,15 @@ export class RtcUploadChannel {
         case 'hello': if (!this.helloMsg) this.helloMsg = m; break;
         case 'ping': try { this._send(encodeCtrl({ t: 'pong', n: m.n })); } catch { /* closed */ } break;
         case 'pong': break;
+        case 'lane-answer':
+        case 'lane-refused': {
+          const w = this.laneWaits.get(m.lane);
+          if (!w) break;
+          this.laneWaits.delete(m.lane);
+          if (m.t === 'lane-answer' && typeof m.sdp === 'string') w.resolve(m.sdp);
+          else w.reject(new RtcTransferError('lane-refused', 'The display refused the lane.'));
+          break;
+        }
         case 'error': this._lost(typeof m.reason === 'string' ? m.reason.slice(0, 40) : 'protocol', 'The display reported a connection error.'); return;
         case 'bye': this._lost('connection-lost', 'The display closed the direct connection.'); return;
         default: break; // unknown connection-level messages are ignored (forward compatible)
@@ -185,7 +291,8 @@ export class RtcUploadChannel {
         tr.error = new RtcTransferError(String(m.reason || 'rejected').slice(0, 40), typeof m.message === 'string' ? m.message.slice(0, 300) : '', { started: false });
         break;
       case 'ack':
-        if (!Number.isSafeInteger(m.received) || m.received < tr.acked || m.received > tr.sent) {
+        // striped: frames resent after a lane closed may arrive twice, so "sent" can lag behind
+        if (!Number.isSafeInteger(m.received) || m.received < tr.acked || m.received > (tr.striped ? tr.size : tr.sent)) {
           this._fatal('protocol', 'invalid ack');
           return;
         }
@@ -292,10 +399,16 @@ export class RtcUploadChannel {
       xfer: (this.nextXfer += 1), size, sent: 0, acked: 0, seq: 0, accepted: false, endSent: false,
       window: Math.min(MAX_WINDOW, Math.max(MIN_WINDOW, Number.isInteger(this.hello.window) ? this.hello.window : DEFAULT_WINDOW)),
       result: null, error: null, statusAt: 0, onProgress, onStatus,
+      striped: this.laneCapacity() > 1, resend: [], frameLen: null,
     };
     this.active = tr;
     try {
-      this._send(encodeCtrl({ t: 'file-start', name, size, mime, sha256 }, tr.xfer));
+      this._send(encodeCtrl({ t: 'file-start', name, size, mime, sha256, ...(tr.striped ? { striped: true } : {}) }, tr.xfer));
+      if (tr.striped) {
+        await this._waitFor(() => tr.accepted, this.timeouts.accept, 'accept-timeout', 'The display did not accept the file in time.', { signal, tr });
+        await this._sendStriped(file, tr, signal);
+        return this._verifyResult(tr, sha256, size);
+      }
       await this._waitFor(() => tr.accepted, this.timeouts.accept, 'accept-timeout', 'The display did not accept the file in time.', { signal, tr });
       const per = dataBytesPerFrame(this.maxFrame);
       for (let off = 0; off < size; off += READ_SLICE) {
@@ -331,6 +444,66 @@ export class RtcUploadChannel {
       throw e;
     } finally {
       this.active = null;
+    }
+  }
+
+  /**
+   * Striped send: frame i (payload `per` bytes, the last one shorter) goes to the least-loaded
+   * open channel; the display stores it at i × per. Lanes may join or close at any time; a closed
+   * lane's frames are sent again (the display ignores a frame it already has).
+   */
+  async _sendStriped(file, tr, signal) {
+    const { size } = tr;
+    const per = dataBytesPerFrame(this.maxFrame);
+    const frames = Math.ceil(size / per);
+    tr.frameLen = (i) => Math.min(per, size - i * per);
+    const perSlice = Math.max(1, Math.floor(READ_SLICE / per));
+    let cache = null; // { first, bytes } frames first … first+perSlice-1
+    const read = async (i) => {
+      const first = Math.floor(i / perSlice) * perSlice;
+      if (!cache || cache.first !== first) {
+        if (i < (cache?.first ?? Infinity) && cache) { // a resend far behind: read just that frame
+          return new Uint8Array(await file.slice(i * per, i * per + tr.frameLen(i)).arrayBuffer());
+        }
+        cache = { first, bytes: new Uint8Array(await file.slice(first * per, Math.min(size, (first + perSlice) * per)).arrayBuffer()) };
+      }
+      const off = (i - first) * per;
+      return cache.bytes.subarray(off, off + tr.frameLen(i));
+    };
+    let next = 0;
+    for (;;) {
+      while (next < frames || tr.resend.length) {
+        const i = tr.resend.length ? tr.resend.shift() : next++;
+        const piece = await read(i);
+        await this._waitProgress(() => tr.sent - tr.acked + piece.length <= tr.window,
+          'The display stopped confirming received data.', { signal, tr });
+        let lane;
+        await this._waitProgress(() => (lane = this._pickChannel()) !== undefined,
+          'The connection to the display stopped sending.', { signal, tr });
+        const frame = encodeData(tr.xfer, i, piece, i === frames - 1);
+        if (lane === null) {
+          this._send(frame);
+        } else {
+          try {
+            lane.dc.send(frame);
+          } catch {
+            this._laneLost(lane);
+            tr.resend.push(i);
+            continue;
+          }
+          lane.queued += frame.byteLength;
+          if (lane.xfer !== tr.xfer) { lane.xfer = tr.xfer; lane.seqs = []; }
+          lane.seqs.push(i);
+        }
+        tr.sent += piece.length;
+      }
+      tr.endSent = true;
+      // wait for the result; each 'status' restarts the timer; a lane closing now means resending
+      const seenStatus = tr.statusAt;
+      await this._waitFor(() => tr.result || tr.statusAt !== seenStatus || tr.resend.length > 0, this.timeouts.result,
+        'result-timeout', 'The display did not confirm that it saved the file.', { signal, tr });
+      if (tr.result) return;
+      if (tr.resend.length) tr.endSent = false;
     }
   }
 
