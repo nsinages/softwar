@@ -12,6 +12,7 @@ import {
   Loader2,
   Clock,
   MonitorPlay,
+  Snowflake,
 } from 'lucide-react';
 import { piMediaUrl } from '../api/piApi';
 import { isCloudDevice } from '../api/cloudApi';
@@ -20,6 +21,8 @@ import { getThumbnail, cachedThumbnail } from '../api/thumbApi';
 const IMAGE_EXTS = /\.(jpg|jpeg|png|gif|webp)$/i;
 const VIDEO_EXTS = /\.(mp4|m4v|webm|mov)$/i;
 const YOUTUBE_EXT = /\.yt$/i;
+// Files the display can freeze on (same list as FREEZE_EXT in the Pi's lan_upload.py)
+const FREEZABLE = /\.(jpg|jpeg|png|gif|webp|bmp|mp4|mkv|mov|avi|webm|yt)$/i;
 
 function getMediaType(filename) {
   if (IMAGE_EXTS.test(filename)) return 'image';
@@ -155,7 +158,8 @@ function DurationField({ seconds, onSave, pendingUpdate }) {
   );
 }
 
-export default function MediaCard({ media, device, isCurrent, onDelete, onPreview, lanPreview, duration, onDurationChange }) {
+export default function MediaCard({ media, device, isCurrent, onDelete, onPreview, lanPreview, duration, onDurationChange,
+  frozen = false, freezeBusy = false, onFreeze }) {
   const mediaType = getMediaType(media.filename || media.name);
   const filename = media.filename || media.name || 'unknown';
   const isYouTube = mediaType === 'youtube';
@@ -174,8 +178,8 @@ export default function MediaCard({ media, device, isCurrent, onDelete, onPrevie
         overflow: 'hidden',
         display: 'flex',
         flexDirection: 'column',
-        borderColor: isCurrent ? 'rgba(16, 185, 129, 0.45)' : 'var(--border)',
-        boxShadow: isCurrent ? '0 0 0 1px rgba(16, 185, 129, 0.35)' : 'var(--shadow-xs)',
+        borderColor: frozen ? 'var(--info)' : isCurrent ? 'rgba(16, 185, 129, 0.45)' : 'var(--border)',
+        boxShadow: frozen ? '0 0 0 1px var(--info)' : isCurrent ? '0 0 0 1px rgba(16, 185, 129, 0.35)' : 'var(--shadow-xs)',
       }}
     >
       {/* Thumbnail Area */}
@@ -265,8 +269,32 @@ export default function MediaCard({ media, device, isCurrent, onDelete, onPrevie
           </div>
         )}
 
+        {/* Frozen Badge: the display shows only this image */}
+        {frozen && (
+          <div
+            style={{
+              position: 'absolute',
+              top: 8,
+              left: 8,
+              background: 'var(--info)',
+              color: '#ffffff',
+              borderRadius: 'var(--radius-full)',
+              padding: '3px 8px',
+              fontSize: '11px',
+              fontWeight: 'var(--weight-semibold)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 4,
+              boxShadow: '0 2px 4px rgba(0,0,0,0.2)',
+            }}
+          >
+            <Snowflake size={11} />
+            Frozen
+          </div>
+        )}
+
         {/* Playing Now Badge */}
-        {isCurrent && (
+        {isCurrent && !frozen && (
           <div
             style={{
               position: 'absolute',
@@ -337,6 +365,23 @@ export default function MediaCard({ media, device, isCurrent, onDelete, onPrevie
           </div>
 
           <div style={{ display: 'flex', gap: '2px' }}>
+            {FREEZABLE.test(filename) && onFreeze && (
+              <button
+                className="btn btn-ghost btn-icon btn-sm"
+                onClick={() => onFreeze(filename, !frozen)}
+                disabled={freezeBusy}
+                title={frozen
+                  ? 'Unfreeze: go back to the normal playlist'
+                  : mediaType === 'image' ? 'Freeze: show only this image on the display' : 'Freeze: play only this video on the display, on repeat'}
+                aria-label={frozen ? 'Unfreeze display' : `Freeze display on this ${mediaType === 'image' ? 'image' : 'video'}`}
+                aria-pressed={frozen}
+                style={frozen ? { color: 'var(--info)', background: 'var(--info-subtle)' } : undefined}
+              >
+                {freezeBusy
+                  ? <Loader2 size={14} style={{ animation: 'spin 0.8s linear infinite' }} />
+                  : <Snowflake size={14} />}
+              </button>
+            )}
             {!isYouTube && (
               <button
                 className="btn btn-ghost btn-icon btn-sm"

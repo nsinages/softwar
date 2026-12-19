@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""N-Signage cloud agent v2.1 (2.1-ns2), adapted for the existing MPV-based Pi installation.
+"""N-Signage cloud agent v2.1 (2.1-ns5), adapted for the existing MPV-based Pi installation.
 
 2.1-ns2 adds (additive only): the per-display orientation chosen on the website is saved to
 data/display.json for the player, and storage reports include the filesystem's own usedBytes.
