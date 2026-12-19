@@ -258,7 +258,7 @@ table([
                      "or stuttering video."],
     ["Readability", "REV2 cut off long lines (hotspot and enable commands, long code lines). All lines are now complete."],
 ], [32 * mm, 146 * mm])
-P("Full error list with causes and fixes: <b>section 10</b>. Upgrading a Pi that already runs REV4, REV3 or REV2: <b>section 11</b>.", small)
+P("Full error list with causes and fixes: <b>section 10</b>. Upgrading a Pi that already runs REV6, REV5, REV4, REV3 or REV2: <b>section 11</b>.", small)
 story.append(PageBreak())
 
 # ------------------------------------------------------------------ 1-2
@@ -521,6 +521,30 @@ file_section("install-freeze.sh", f"in {FILES}/freeze/ — run it, do not paste"
              "place (each replaced file is kept once as <font name='Mono'>&lt;file&gt;.pre-freeze.bak</font>) and restarts "
              "the API and the player. Safe to run again. <font name='Mono'>--status</font> shows what is frozen.",
              nano=False, copy=False)
+story.append(Paragraph("Freeze — facts for staff", h2))
+table([
+    ["Question", "Answer"],
+    ["What can be frozen?", "Images (jpg, jpeg, png, gif, webp, bmp), videos (mp4, mkv, mov, avi, webm) and YouTube links. "
+     "A YouTube link plays once its download is ready (section 6C). Not .m4v (the player cannot play it)."],
+    ["From where?", "Only from a phone / computer on the same Wi-Fi as the display. From another network pressing the snowflake "
+     "shows “Could not reach the display on this Wi-Fi.” Freeze never goes through the internet or the website's database."],
+    ["Reboot or power cut?", "Stays frozen. The player reads freeze.json again when it starts (tested)."],
+    ["File deleted while frozen?", "The freeze ends by itself and the normal playlist comes back."],
+    ["Several displays?", "Each display has its own freeze. Freezing one does not change the others."],
+    ["Customer cannot unfreeze?", "On the Pi: <font name='Mono'>rm /home/ns/n-signage/data/freeze.json</font> — the "
+     "normal playlist is back within about 3 s. No restart needed."],
+], [42 * mm, 136 * mm])
+P("Test Freeze on the Pi itself, without the website (replace <font name='Mono'>NAME</font> with a file from "
+  "<font name='Mono'>ls /home/ns/n-signage/media</font>):", small)
+commands([
+    "D=$(python3 -c \"import json;print(json.load(open('/home/ns/n-signage/data/device_identity.json'))['device_id'])\")",
+    "curl -s -X POST -d \"{\\\"deviceId\\\":\\\"$D\\\",\\\"file\\\":\\\"NAME\\\"}\" http://127.0.0.1:5000/lan-freeze",
+    "journalctl -u n-signage-player -n 5 --no-pager",
+    "curl -s -X POST -d \"{\\\"deviceId\\\":\\\"$D\\\",\\\"file\\\":null}\" http://127.0.0.1:5000/lan-freeze",
+])
+P("Expected: the first curl answers <font name='Mono'>\"ok\":true</font>, the log shows “Frozen: showing only NAME” and "
+  "“Loading playlist (1 items)”, and the TV keeps that file. The last curl unfreezes (“Unfrozen: back to the full "
+  "playlist”).", small)
 
 # ------------------------------------------------------------------ 5 permissions + hotspot
 story.append(PageBreak())
@@ -740,6 +764,15 @@ table([
     ["Frozen, but the TV still changes picture.",
      "Old <font name='Mono'>player.py</font> or <font name='Mono'>durations.lua</font> (copied by hand, one missed).",
      "<font name='Mono'>sudo bash install-freeze.sh --status</font> must say “freeze-aware” twice; run the installer again."],
+    ["TV stays on one picture, but the Media page shows no blue “frozen” banner.",
+     "The browser cannot read the display directly (local network access not allowed, or another Wi-Fi), so it cannot "
+     "see the freeze.",
+     "Allow local network access and reload the Media page, then press Unfreeze. Or on the Pi: "
+     "<font name='Mono'>rm /home/ns/n-signage/data/freeze.json</font>."],
+    ["YouTube link frozen, but the normal playlist still plays.",
+     "The YouTube video is not downloaded yet.",
+     "Wait for the download (section 6C, <font name='Mono'>install-youtube.sh --status</font>); it plays by itself "
+     "once ready."],
 ], [52 * mm, 58 * mm, 68 * mm])
 story.append(Paragraph("Found in REV6 testing (YouTube videos)", h2))
 table([
@@ -933,6 +966,9 @@ P("Expected: “<font name='Sym'>✓</font> Freeze installed”, then the status
   "“freeze-aware” twice. To undo: copy each <font name='Mono'>*.pre-freeze.bak</font> in "
   "<font name='Mono'>/home/ns/n-signage/app</font> and <font name='Mono'>/home/ns/n-signage/player</font> back over its file "
   "and restart <font name='Mono'>n-signage-api n-signage-player</font>.", small)
+P("<b>Test:</b> on the Media page (same Wi-Fi), press the snowflake on one image: the card shows “Frozen”, a blue banner "
+  "appears and within 3 s the TV shows only that image. Press <b>Unfreeze</b>: the playlist continues. Without the "
+  "website, use the curl test at the end of section 4E.", small)
 story.append(Paragraph("From REV5 (YouTube videos)", h2))
 P("Two steps. On the laptop, in the folder that holds REV7-files:")
 commands([f"scp REV7-files/{PKG_NAME} ns@<pi-ip>:/tmp/", f"scp -r {FILES}/youtube ns@<pi-ip>:/tmp/", "ssh ns@<pi-ip>"])
@@ -1008,7 +1044,7 @@ commands([
     "sudo systemctl daemon-reload",
     "sudo systemctl restart n-signage-api n-signage-cloud n-signage-player",
 ])
-P("Then do “From REV4” (it ends with “From REV5”) and run the checks in section 7.", small)
+P("Then do “From REV4” (it continues with “From REV5” and “From REV6”) and run the checks in section 7.", small)
 
 
 # ------------------------------------------------------------------ page furniture
