@@ -31,6 +31,10 @@ DISPLAY_JSON = os.path.join(DATA_DIR, "display.json")
 # durations.lua (same folder) reads it each time mpv opens a file, so it also holds on every loop.
 DURATIONS_JSON = os.path.join(DATA_DIR, "durations.json")
 DURATIONS_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "durations.lua")
+# Freeze: {"file": "<image name>"} saved by the Pi's API (lan_upload.py, /lan-freeze) when the owner
+# presses Freeze on the website. While it names a file that is on the Pi, the display shows ONLY that
+# image (durations.lua holds it with no time limit); Unfreeze deletes the file and the playlist returns.
+FREEZE_JSON = os.path.join(DATA_DIR, "freeze.json")
 
 WAYLAND_DISPLAY = os.environ.get("WAYLAND_DISPLAY", "wayland-0")
 XDG_RUNTIME_DIR = os.environ.get("XDG_RUNTIME_DIR", "/run/user/1000")
@@ -108,6 +112,36 @@ def scan_media():
         YT_CACHE.prune(links)
     # playlist order = media file names (a YouTube video plays where its ".yt" file sorts)
     return [path for _, path in sorted(files)]
+
+
+def read_freeze():
+    """Name of the frozen media file, or None (no freeze, unreadable or bad name)."""
+    try:
+        with open(FREEZE_JSON) as fh:
+            name = json.load(fh).get("file")
+    except (OSError, ValueError, AttributeError):
+        return None
+    if not isinstance(name, str) or not name or "/" in name or "\\" in name or name.startswith("."):
+        return None
+    if not os.path.isfile(os.path.join(MEDIA_DIR, name)):
+        # The frozen image was deleted: forget the freeze, so a later upload with the same name
+        # does not freeze the display again by surprise.
+        try:
+            os.remove(FREEZE_JSON)
+            log(f"Frozen image {name} was deleted: freeze cleared")
+        except OSError:
+            pass
+        return None
+    return name
+
+
+def choose_playlist(files, frozen):
+    """(playlist, frozen name) to play: only the frozen file while it is on the Pi, else everything."""
+    if frozen:
+        path = os.path.join(MEDIA_DIR, frozen)
+        if path in files:
+            return [path], frozen
+    return files, None
 
 
 def load_playlist(files):
@@ -199,9 +233,10 @@ def start_mpv():
         f"--input-ipc-server={IPC_SOCKET}",
     ]
     if os.path.exists(DURATIONS_SCRIPT):
-        cmd += [f"--script={DURATIONS_SCRIPT}", f"--script-opts=nsdurations-file={DURATIONS_JSON}"]
+        cmd += [f"--script={DURATIONS_SCRIPT}",
+                f"--script-opts=nsdurations-file={DURATIONS_JSON},nsdurations-freeze={FREEZE_JSON}"]
     else:
-        log("durations.lua missing: every image uses the default display time")
+        log("durations.lua missing: every image uses the default display time (and Freeze cannot hold an image)")
     log("Starting mpv: " + " ".join(cmd))
     proc = subprocess.Popen(cmd)
     for _ in range(100):
@@ -232,9 +267,16 @@ def main():
             if wanted != layout:
                 apply_layout(*wanted)
                 layout = wanted
-        files = scan_media()
-        if files != current:
-            current = files
+        files, frozen = choose_playlist(scan_media(), read_freeze())
+        # The frozen name is part of the state: unfreezing the only image must still reload it,
+        # so durations.lua gives it back a normal display time.
+        wanted_playlist = (files, frozen)
+        if wanted_playlist != current:
+            if frozen:
+                log(f"Frozen: showing only {frozen}")
+            elif current and current[1]:
+                log("Unfrozen: back to the full playlist")
+            current = wanted_playlist
             if files:
                 load_playlist(files)
             else:

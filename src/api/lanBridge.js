@@ -375,3 +375,93 @@ export async function loadPreviewsDirect(device, mediaList, { onPreview, isCance
   if (!blocked) await Promise.all([worker(), worker()]);
   return { loaded, failed, blocked };
 }
+
+// ---------------------------------------------
+// Freeze: show ONE image on the display until Unfreeze. The choice is kept only on the Pi
+// (data/freeze.json, served by lan_upload.py /lan-freeze), never in the cloud database, so it
+// needs this browser on the same Wi-Fi as the display, like previews.
+// Every answer must name the display chosen on the website (another Pi may sit at the same IP).
+// ---------------------------------------------
+const FREEZE_TIMEOUT = 15000;
+
+function freezeAnswer(device, data) {
+  if (!data || data.deviceId !== device.piDeviceId) {
+    const label = device.nickName || device.deviceId || device.ip;
+    return { ok: false, error: `The display answering at ${device.ip} is not "${label}".` };
+  }
+  return { ok: true, file: typeof data.file === 'string' && data.file ? data.file : null };
+}
+
+/**
+ * What the display is frozen on, or (with `set`) freeze it on `file` (null = unfreeze), straight
+ * from the display. Needs the browser's local network permission (see fetchFromDisplay).
+ * @returns {Promise<{ok:boolean, file?:string|null, error?:string, blocked?:boolean}>}
+ */
+export async function freezeDirect(device, { set = false, file = null } = {}) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), FREEZE_TIMEOUT);
+  try {
+    const res = await fetch(`${bridgeOrigin(device)}/lan-freeze`, {
+      method: set ? 'POST' : 'GET',
+      // text/plain: a "simple" request, so no CORS preflight to the Pi
+      ...(set && { headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ deviceId: device.piDeviceId, file: file || null }) }),
+      targetAddressSpace: 'local', credentials: 'omit', cache: 'no-store', signal: ctrl.signal,
+    });
+    directOk.set(device.piDeviceId, true);
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 404 && !data.error) return { ok: false, error: 'Freeze needs the newer software on this display (Freeze update).' };
+    if (!res.ok) return { ok: false, error: data.error || `The display answered HTTP ${res.status}.` };
+    return freezeAnswer(device, data);
+  } catch {
+    return { ok: false, blocked: true, error: 'Could not reach the display on this Wi-Fi. Connect this phone or computer to the same Wi-Fi as the display and try again.' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Same as freezeDirect, through the helper window (opened with openBridgeWindow() in the click handler). */
+export function freezeViaBridge(win, device, { set = false, file = null } = {}) {
+  const origin = bridgeOrigin(device);
+  const id = randomId();
+  const label = device.nickName || device.deviceId || device.ip;
+
+  return new Promise((resolve) => {
+    let ready = false;
+    let done = false;
+    let timer = null;
+    let closedPoll = null;
+    const finish = (r) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      clearInterval(closedPoll);
+      window.removeEventListener('message', onMessage);
+      resolve(r);
+    };
+    function onMessage(e) {
+      if (e.origin !== origin || e.source !== win) return;
+      const m = e.data && typeof e.data === 'object' ? e.data : {};
+      if (m.type === 'ns-lan-ready') {
+        if (ready) return;
+        if (m.deviceId !== device.piDeviceId) {
+          finish({ ok: false, error: `The display answering at ${device.ip} is not "${label}" (it reports device ${m.deviceId || 'unknown'}).` });
+          return;
+        }
+        ready = true;
+        clearTimeout(timer);
+        timer = setTimeout(() => finish({ ok: false, error: 'The display did not answer. It may need the newer software (Freeze update).' }), FREEZE_TIMEOUT);
+        win.postMessage({ type: 'ns-lan-freeze', id, op: set ? 'set' : 'get', file: file || null }, origin);
+      } else if (m.id === id && m.type === 'ns-lan-freeze') {
+        finish(m.ok ? freezeAnswer(device, m) : { ok: false, error: m.error || 'The display could not change the freeze.' });
+      }
+    }
+    if (!win || win.closed) {
+      resolve({ ok: false, error: 'The N-Signage window was blocked. Allow pop-ups for this site and try again.' });
+      return;
+    }
+    window.addEventListener('message', onMessage);
+    timer = setTimeout(() => finish({ ok: false, error: `Could not reach "${label}" at ${origin} on this Wi-Fi. Connect this phone or computer to the same Wi-Fi as the display and try again.` }), READY_TIMEOUT);
+    closedPoll = setInterval(() => { if (win.closed) finish({ ok: false, error: 'The N-Signage window was closed.' }); }, 500);
+    win.location.href = `${origin}/lan-upload?o=${encodeURIComponent(window.location.origin)}&n=${id}`;
+  });
+}

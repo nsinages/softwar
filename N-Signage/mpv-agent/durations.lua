@@ -9,27 +9,39 @@
 -- only worked on the first pass. A changed durations.json is picked up on the next file, with no
 -- playlist reload.
 --
+-- Freeze: while data/freeze.json names the image being opened ({"file": "<name>"}), it gets no
+-- time limit ("inf"), so the display holds it until the owner presses Unfreeze. player.py then
+-- reloads the playlist and this hook gives the image its normal time again.
+--
 -- player.py starts mpv with:
---   --script=<this file> --script-opts=nsdurations-file=/home/ns/n-signage/data/durations.json
+--   --script=<this file> --script-opts=nsdurations-file=/home/ns/n-signage/data/durations.json,nsdurations-freeze=/home/ns/n-signage/data/freeze.json
 
 local utils = require "mp.utils"
 local options = require "mp.options"
 
-local opts = { file = "" }
+local opts = { file = "", freeze = "" }
 options.read_options(opts, "nsdurations")
 
 local MIN, MAX = 1, 3600
 local VIDEO = { mp4 = true, mkv = true, mov = true, avi = true, webm = true }
 
-local function read_durations()
-    if opts.file == "" then return nil end
-    local fh = io.open(opts.file, "r")
+local function read_json(path)
+    if path == "" then return nil end
+    local fh = io.open(path, "r")
     if not fh then return nil end
     local text = fh:read("*a")
     fh:close()
     local data = utils.parse_json(text or "")
     if type(data) ~= "table" then return nil end
     return data
+end
+
+local function read_durations() return read_json(opts.file) end
+
+local function frozen_name()
+    local data = read_json(opts.freeze)
+    if data and type(data.file) == "string" and data.file ~= "" then return data.file end
+    return nil
 end
 
 local function seconds_for(path)
@@ -49,6 +61,15 @@ end
 
 mp.add_hook("on_load", 50, function()
     local path = mp.get_property("stream-open-filename") or mp.get_property("path")
+    local frozen = frozen_name()
+    if frozen and path then
+        local _, name = utils.split_path(path)
+        if name == frozen then
+            mp.set_property("file-local-options/image-display-duration", "inf")
+            mp.msg.info("frozen, shown until unfrozen: " .. path)
+            return
+        end
+    end
     local secs = seconds_for(path)
     if secs then
         mp.set_property("file-local-options/image-display-duration", tostring(secs))

@@ -13,12 +13,21 @@ and cached on the Pi, which the website loads directly once the browser has been
 local-network devices (Chrome "Local Network Access"), so the Media page shows pictures by itself.
 No tunnel and no cloud storage are involved: the bytes go phone/PC -> Pi over the Wi-Fi only.
 
+Freeze (/lan-freeze): the website's Freeze button makes the display show ONE image until Unfreeze.
+The choice is kept only on this Pi (data/freeze.json, never in the cloud database); player.py and
+durations.lua read it. GET says what is frozen; POST {"deviceId", "file"} sets it (file null =
+unfreeze). The website calls it directly (Local Network Access) or through this page's window
+(message ns-lan-freeze), the same two ways it loads previews.
+
 Safety:
   - Files are accepted ONLY from the window that opened this page, and ONLY when that window's
     origin is one of ALLOWED_ORIGINS (checked on every message).
   - The page uploads only to its own origin (the Pi it is served by).
   - It reports this Pi's device id so the website can refuse a different Pi at the same IP.
   - Strict CSP, no framing.
+  - /lan-freeze POST: refused from other websites (Origin must be the N-Signage website or this
+    page), and when the device id sent does not match this Pi. Only an image that is on the Pi
+    can be frozen.
 
 Install (MPV Pi, guide layout): copy next to app.py (/home/ns/n-signage/app/lan_upload.py) and
 add to app.py after `app = Flask(__name__)`:
@@ -35,7 +44,7 @@ import threading
 import time
 from pathlib import Path
 
-from flask import Response, abort, send_file
+from flask import Response, abort, jsonify, request, send_file
 
 IDENTITY = Path('/home/ns/n-signage/data/device_identity.json')
 ALLOWED_ORIGINS = (
@@ -46,6 +55,7 @@ DEVICE_RX = re.compile(r'^[0-9a-f]{16}$')
 MEDIA_DIR = Path('/home/ns/n-signage/media')
 THUMB_DIR = Path('/home/ns/n-signage/data/thumbs')
 YOUTUBE_DIR = Path('/home/ns/n-signage/data/youtube')
+FREEZE = Path('/home/ns/n-signage/data/freeze.json')
 THUMB_SIZE = 480                    # longest side, pixels
 THUMB_KEEP_DAYS = 30
 VIDEO_EXT = {'.mp4', '.m4v', '.mov', '.mkv', '.webm', '.avi'}
@@ -232,12 +242,38 @@ PAGE = r"""<!doctype html>
     x.send();
   }
 
+  // ---- Freeze: show only one image on the display (kept on this Pi) ----
+  function freeze(id, op, file) {
+    started = true;
+    var set = op === 'set';
+    say(set ? (file ? 'Freezing the display on "' + file + '"...' : 'Unfreezing the display...') : 'Checking the display...');
+    sub.textContent = 'Keep this window open. It closes by itself.';
+    var x = new XMLHttpRequest();
+    x.open(set ? 'POST' : 'GET', '/lan-freeze');
+    x.onload = function () {
+      var body = {};
+      try { body = JSON.parse(x.responseText || '{}'); } catch (e) {}
+      if (x.status !== 200) {
+        tell({ type: 'ns-lan-freeze', id: id, ok: false, error: body.error || ('The display answered HTTP ' + x.status + '.') });
+        return;
+      }
+      bar.style.width = '100%'; say('Done.', 'ok');
+      tell({ type: 'ns-lan-freeze', id: id, ok: true, file: body.file || null, deviceId: body.deviceId });
+    };
+    x.onerror = function () { tell({ type: 'ns-lan-freeze', id: id, ok: false, error: 'Connection to the display was lost.' }); };
+    if (set) {
+      x.setRequestHeader('Content-Type', 'text/plain');
+      x.send(JSON.stringify({ deviceId: deviceId, file: typeof file === 'string' && file ? file : null }));
+    } else x.send();
+  }
+
   window.addEventListener('message', function (e) {
     if (e.origin !== parentOrigin || e.source !== window.opener) return;
     var m = e.data || {};
     if (m.type === 'ns-lan-thumbs' && !started) previews(m.id, m.names);
     else if (m.type === 'ns-lan-file' && !started) wholeFile(m.id, m.name);
     else if (m.type === 'ns-lan-upload' && !started) upload(m.id, m.file);
+    else if (m.type === 'ns-lan-freeze' && !started) freeze(m.id, m.op, m.file);
     else if (m.type === 'ns-lan-cancel' && xhr) xhr.abort();
   });
 
@@ -339,6 +375,59 @@ def thumbnail(name):
     return out
 
 
+def _valid_name(name):
+    return isinstance(name, str) and bool(name) and '/' not in name and '\\' not in name and not name.startswith('.')
+
+
+def frozen_file():
+    """Image the display is frozen on, or None. A freeze whose image was deleted counts as none."""
+    try:
+        name = json.loads(FREEZE.read_text()).get('file')
+    except (OSError, ValueError, AttributeError):
+        return None
+    if not _valid_name(name) or Path(name).suffix.lower() not in IMAGE_EXT or not (MEDIA_DIR / name).is_file():
+        return None
+    return name
+
+
+def set_freeze(name):
+    """Freeze the display on image `name` (None = unfreeze). Atomic: the player never reads half a file."""
+    if name is None:
+        FREEZE.unlink(missing_ok=True)
+        return
+    FREEZE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = FREEZE.with_name('.freeze.json.tmp')
+    tmp.write_text(json.dumps({'file': name, 'since': int(time.time())}))
+    os.replace(tmp, FREEZE)
+
+
+def _origin_allowed(origin):
+    # Browsers send Origin on every POST: refuse other websites (a page could otherwise freeze the
+    # display through a visitor's browser). No Origin = a tool on the network, like /api/upload.
+    if not origin:
+        return True
+    return origin in ALLOWED_ORIGINS or origin == f'http://{request.host}'
+
+
+def freeze_request(body):
+    """Apply a POST /lan-freeze body. Returns (http status, reply dict)."""
+    me = device_id()
+    if not isinstance(body, dict):
+        return 400, {'error': 'Bad request.'}
+    if body.get('deviceId') != me or not me:
+        return 409, {'error': 'This is a different display than the one chosen on the website.', 'deviceId': me}
+    name = body.get('file')
+    if name is None:
+        set_freeze(None)
+        return 200, {'ok': True, 'deviceId': me, 'file': None}
+    if not _valid_name(name) or Path(name).suffix.lower() not in IMAGE_EXT:
+        return 400, {'error': 'Only an image can be frozen.', 'deviceId': me}
+    if not (MEDIA_DIR / name).is_file():
+        return 404, {'error': f'"{name}" is no longer on the display.', 'deviceId': me}
+    set_freeze(name)
+    return 200, {'ok': True, 'deviceId': me, 'file': name}
+
+
 def register(app):
     @app.get('/lan-thumb/<path:name>')
     def lan_thumb(name):
@@ -349,6 +438,23 @@ def register(app):
         resp.headers['Cache-Control'] = 'private, max-age=86400'
         resp.headers['X-Content-Type-Options'] = 'nosniff'
         return resp
+
+    @app.route('/lan-freeze', methods=['GET', 'POST', 'OPTIONS'])
+    def lan_freeze():
+        no_store = {'Cache-Control': 'no-store'}
+        if request.method == 'OPTIONS':
+            return Response(status=204, headers={**no_store, 'Access-Control-Allow-Methods': 'GET, POST',
+                                                 'Access-Control-Allow-Headers': 'Content-Type'})
+        if request.method == 'GET':
+            return jsonify(deviceId=device_id(), file=frozen_file()), 200, no_store
+        if not _origin_allowed(request.headers.get('Origin', '')):
+            return jsonify(error='Not allowed from this website.'), 403, no_store
+        try:
+            body = json.loads(request.get_data(cache=False, as_text=True) or '{}')
+        except ValueError:
+            body = None
+        status, reply = freeze_request(body)
+        return jsonify(reply), status, no_store
 
     @app.get('/lan-upload')
     def lan_upload_page():

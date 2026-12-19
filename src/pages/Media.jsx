@@ -12,12 +12,13 @@ import {
   X,
   AlertTriangle,
   Loader2,
+  Snowflake,
 } from 'lucide-react';
 import { getDevices } from '../data/store';
 import { getPiMedia, getPiStatus, deleteMedia } from '../api/piApi';
 import MediaCard from '../components/MediaCard';
 import { previewBridgeEligible, openBridgeWindow, closeBridgeWindow, loadPreviewsViaBridge, loadFileViaBridge, cachedLanPreview,
-  loadPreviewsDirect, fetchFromDisplay, directWorks } from '../api/lanBridge';
+  loadPreviewsDirect, fetchFromDisplay, directWorks, freezeDirect, freezeViaBridge } from '../api/lanBridge';
 import ConfirmModal from '../components/ConfirmModal';
 import { isCloudDevice, cloudSetImageDuration } from '../api/cloudApi';
 import StatusBadge from '../components/StatusBadge';
@@ -67,6 +68,30 @@ export default function Media() {
     const r = await cloudSetImageDuration(device, name, seconds);
     if (r.ok && durationDeviceId.current === device.id) setDurations(r.imageDurations);
     return r;
+  }
+
+  // Freeze: the display shows only one image until Unfreeze. Kept only on the Pi; read and changed
+  // over the same Wi-Fi (directly, or through the Pi's helper window like previews).
+  const [frozen, setFrozen] = useState({ deviceId: '', file: null });
+  const [freezeBusy, setFreezeBusy] = useState('');
+  const [freezeError, setFreezeError] = useState('');
+  const frozenFile = frozen.deviceId && frozen.deviceId === selectedDevice?.id ? frozen.file : null;
+  const canFreeze = Boolean(selectedDevice && previewBridgeEligible(selectedDevice));
+
+  // Called from a click: may open the helper window, so no await before that.
+  function handleFreeze(name, freeze) {
+    const device = selectedDevice;
+    if (!device || freezeBusy) return;
+    const win = directWorks(device) ? null : openBridgeWindow();
+    const request = { set: true, file: freeze ? name : null };
+    setFreezeBusy(name);
+    setFreezeError('');
+    (win ? freezeViaBridge(win, device, request) : freezeDirect(device, request)).then((r) => {
+      closeBridgeWindow(win);
+      setFreezeBusy('');
+      if (!r.ok) { setFreezeError(r.error); return; }
+      setFrozen({ deviceId: device.id, file: r.file });
+    });
   }
 
   const fetchSeq = useRef(0);
@@ -150,6 +175,18 @@ export default function Media() {
     }).then((r) => {
       if (cancelled || !r.blocked) return;
       setPreviewNote('To show pictures automatically, allow this site to access devices on your local network when the browser asks (Chrome: the icon left of the address, Local network access → Allow). Or press Load previews.');
+    });
+    return () => { cancelled = true; };
+  }, [selectedDevice, mediaList]);
+
+  // What the display is frozen on (quietly, only when the browser may reach it directly).
+  useEffect(() => {
+    setFreezeError('');
+    if (!selectedDevice || !previewBridgeEligible(selectedDevice) || !mediaList.length) return undefined;
+    let cancelled = false;
+    const device = selectedDevice;
+    freezeDirect(device).then((r) => {
+      if (!cancelled && r.ok) setFrozen({ deviceId: device.id, file: r.file });
     });
     return () => { cancelled = true; };
   }, [selectedDevice, mediaList]);
@@ -446,6 +483,32 @@ export default function Media() {
             {previewNote && (
               <p style={{ color: 'var(--text-muted)', fontSize: 13, margin: '0 0 12px' }}>{previewNote}</p>
             )}
+            {frozenFile && (
+              <div
+                role="status"
+                style={{
+                  display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap',
+                  padding: '10px 14px', margin: '0 0 12px', borderRadius: 'var(--radius-md)',
+                  background: 'var(--info-subtle)', color: 'var(--text-primary)', fontSize: 'var(--text-sm)',
+                }}
+              >
+                <Snowflake size={16} style={{ color: 'var(--info)', flexShrink: 0 }} />
+                <span style={{ flex: 1, minWidth: 200 }}>
+                  The display is frozen on <strong>{frozenFile}</strong>. It shows only this image until you unfreeze it.
+                </span>
+                <button
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => handleFreeze(frozenFile, false)}
+                  disabled={Boolean(freezeBusy)}
+                >
+                  {freezeBusy === frozenFile ? <Loader2 size={14} style={{ animation: 'spin 0.8s linear infinite' }} /> : <Snowflake size={14} />}
+                  Unfreeze
+                </button>
+              </div>
+            )}
+            {freezeError && (
+              <p role="alert" style={{ color: 'var(--danger)', fontSize: 13, margin: '0 0 12px' }}>{freezeError}</p>
+            )}
             <div className="media-grid">
               {filteredMedia.map((media, idx) => {
                 const filename = media.filename || media.name;
@@ -460,6 +523,9 @@ export default function Media() {
                     onPreview={openPreview}
                     duration={durations[filename]}
                     onDurationChange={canSetDurations ? handleDurationChange : undefined}
+                    frozen={frozenFile === filename}
+                    freezeBusy={freezeBusy === filename}
+                    onFreeze={canFreeze ? handleFreeze : undefined}
                   />
                 );
               })}
@@ -531,15 +597,35 @@ export default function Media() {
               >
                 {previewMedia.filename || previewMedia.name}
               </span>
-              <button
-                className="btn btn-ghost btn-icon btn-sm"
-                onClick={closePreview}
-                aria-label="Close preview"
-              >
-                <X size={16} />
-              </button>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', flexShrink: 0 }}>
+                {canFreeze && /\.(jpg|jpeg|png|gif|webp)$/i.test(previewMedia.filename || previewMedia.name) && (() => {
+                  const name = previewMedia.filename || previewMedia.name;
+                  const isFrozen = frozenFile === name;
+                  return (
+                    <button
+                      className={isFrozen ? 'btn btn-secondary btn-sm' : 'btn btn-primary btn-sm'}
+                      onClick={() => handleFreeze(name, !isFrozen)}
+                      disabled={Boolean(freezeBusy)}
+                      title={isFrozen ? 'Go back to the normal playlist on the display' : 'Show only this image on the display until you unfreeze it'}
+                    >
+                      {freezeBusy === name ? <Loader2 size={14} style={{ animation: 'spin 0.8s linear infinite' }} /> : <Snowflake size={14} />}
+                      {isFrozen ? 'Unfreeze' : 'Freeze on display'}
+                    </button>
+                  );
+                })()}
+                <button
+                  className="btn btn-ghost btn-icon btn-sm"
+                  onClick={closePreview}
+                  aria-label="Close preview"
+                >
+                  <X size={16} />
+                </button>
+              </div>
             </div>
 
+            {freezeError && (
+              <div role="alert" style={{ color: 'var(--danger)', fontSize: 'var(--text-sm)', textAlign: 'center' }}>{freezeError}</div>
+            )}
             {(previewLoading || previewError) && (
               <div style={{ padding: previewUrl ? 0 : 'var(--space-6)', color: previewError ? 'var(--danger)' : 'var(--text-muted)', fontSize: 'var(--text-sm)', textAlign: 'center', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
                 {previewLoading && <Loader2 size={14} style={{ animation: 'spin 0.8s linear infinite' }} />}

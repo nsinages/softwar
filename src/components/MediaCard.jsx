@@ -12,6 +12,7 @@ import {
   Loader2,
   Clock,
   MonitorPlay,
+  Snowflake,
 } from 'lucide-react';
 import { piMediaUrl } from '../api/piApi';
 import { isCloudDevice } from '../api/cloudApi';
@@ -155,7 +156,8 @@ function DurationField({ seconds, onSave, pendingUpdate }) {
   );
 }
 
-export default function MediaCard({ media, device, isCurrent, onDelete, onPreview, lanPreview, duration, onDurationChange }) {
+export default function MediaCard({ media, device, isCurrent, onDelete, onPreview, lanPreview, duration, onDurationChange,
+  frozen = false, freezeBusy = false, onFreeze }) {
   const mediaType = getMediaType(media.filename || media.name);
   const filename = media.filename || media.name || 'unknown';
   const isYouTube = mediaType === 'youtube';
@@ -174,8 +176,8 @@ export default function MediaCard({ media, device, isCurrent, onDelete, onPrevie
         overflow: 'hidden',
         display: 'flex',
         flexDirection: 'column',
-        borderColor: isCurrent ? 'rgba(16, 185, 129, 0.45)' : 'var(--border)',
-        boxShadow: isCurrent ? '0 0 0 1px rgba(16, 185, 129, 0.35)' : 'var(--shadow-xs)',
+        borderColor: frozen ? 'var(--info)' : isCurrent ? 'rgba(16, 185, 129, 0.45)' : 'var(--border)',
+        boxShadow: frozen ? '0 0 0 1px var(--info)' : isCurrent ? '0 0 0 1px rgba(16, 185, 129, 0.35)' : 'var(--shadow-xs)',
       }}
     >
       {/* Thumbnail Area */}
@@ -265,8 +267,32 @@ export default function MediaCard({ media, device, isCurrent, onDelete, onPrevie
           </div>
         )}
 
+        {/* Frozen Badge: the display shows only this image */}
+        {frozen && (
+          <div
+            style={{
+              position: 'absolute',
+              top: 8,
+              left: 8,
+              background: 'var(--info)',
+              color: '#ffffff',
+              borderRadius: 'var(--radius-full)',
+              padding: '3px 8px',
+              fontSize: '11px',
+              fontWeight: 'var(--weight-semibold)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 4,
+              boxShadow: '0 2px 4px rgba(0,0,0,0.2)',
+            }}
+          >
+            <Snowflake size={11} />
+            Frozen
+          </div>
+        )}
+
         {/* Playing Now Badge */}
-        {isCurrent && (
+        {isCurrent && !frozen && (
           <div
             style={{
               position: 'absolute',
@@ -337,6 +363,21 @@ export default function MediaCard({ media, device, isCurrent, onDelete, onPrevie
           </div>
 
           <div style={{ display: 'flex', gap: '2px' }}>
+            {mediaType === 'image' && onFreeze && (
+              <button
+                className="btn btn-ghost btn-icon btn-sm"
+                onClick={() => onFreeze(filename, !frozen)}
+                disabled={freezeBusy}
+                title={frozen ? 'Unfreeze: go back to the normal playlist' : 'Freeze: show only this image on the display'}
+                aria-label={frozen ? 'Unfreeze display' : 'Freeze display on this image'}
+                aria-pressed={frozen}
+                style={frozen ? { color: 'var(--info)', background: 'var(--info-subtle)' } : undefined}
+              >
+                {freezeBusy
+                  ? <Loader2 size={14} style={{ animation: 'spin 0.8s linear infinite' }} />
+                  : <Snowflake size={14} />}
+              </button>
+            )}
             {!isYouTube && (
               <button
                 className="btn btn-ghost btn-icon btn-sm"

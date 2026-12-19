@@ -41,7 +41,7 @@ class Player(unittest.TestCase):
     def test_mpv_gets_the_hook_and_the_durations_file(self):
         cmd = self.start_cmd()
         self.assertIn('--script=' + player.DURATIONS_SCRIPT, cmd)
-        self.assertIn('--script-opts=nsdurations-file=' + player.DURATIONS_JSON, cmd)
+        self.assertIn('--script-opts=nsdurations-file=' + player.DURATIONS_JSON + ',nsdurations-freeze=' + player.FREEZE_JSON, cmd)
         self.assertEqual(os.path.basename(player.DURATIONS_SCRIPT), 'durations.lua')
         self.assertEqual(os.path.dirname(player.DURATIONS_SCRIPT), os.path.dirname(os.path.abspath(player.__file__)))
         self.assertIn('--loop-playlist=inf', cmd)
