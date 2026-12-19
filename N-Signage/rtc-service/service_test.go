@@ -130,11 +130,26 @@ type fakeAPI struct {
 	media   string
 	delay   time.Duration
 	lengths []int64
+	thumbs  map[string][]byte // GET /lan-thumb/<name> (Media-page previews)
+	thumbN  int
 }
 
 func newFakeAPI(t *testing.T, media string) *fakeAPI {
-	a := &fakeAPI{saved: map[string][]byte{}, media: media}
+	a := &fakeAPI{saved: map[string][]byte{}, media: media, thumbs: map[string][]byte{}}
 	a.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if name, ok := strings.CutPrefix(r.URL.Path, "/lan-thumb/"); ok && r.Method == http.MethodGet {
+			a.mu.Lock()
+			a.thumbN++
+			jpg, found := a.thumbs[name]
+			a.mu.Unlock()
+			if !found {
+				w.WriteHeader(404)
+				return
+			}
+			w.Header().Set("Content-Type", "image/jpeg")
+			_, _ = w.Write(jpg)
+			return
+		}
 		a.mu.Lock()
 		a.calls++
 		a.lengths = append(a.lengths, r.ContentLength)

@@ -376,6 +376,48 @@ export async function loadPreviewsDirect(device, mediaList, { onPreview, isCance
   return { loaded, failed, blocked };
 }
 
+/**
+ * Previews of `mediaList` from a display on ANOTHER network, over the remote (WebRTC) connection
+ * that uploads use: same /lan-thumb pictures, same in-memory cache, so the cards show them like
+ * same-Wi-Fi previews. `getThumb(name)` → Promise<Blob> and `supported()` → Promise<boolean> are
+ * injected (src/api/p2pUpload.js) to keep this module free of the WebRTC code.
+ * @returns {Promise<{loaded:number, failed:number, unsupported?:boolean, error?:Error}>}
+ */
+export async function loadPreviewsRemote(device, mediaList, { getThumb, supported, onPreview, isCancelled } = {}) {
+  const todo = () => mediaList.filter((m) => (m.filename || m.name) && !cachedLanPreview(device, m));
+  let loaded = 0;
+  let failed = 0;
+  if (!todo().length) return { loaded, failed };
+  try {
+    if (!(await supported())) return { loaded, failed, unsupported: true };
+  } catch (error) {
+    return { loaded, failed, error };
+  }
+  const list = todo();
+  let next = 0;
+  let fatal = null;
+  const worker = async () => {
+    while (!fatal && !isCancelled?.() && next < list.length) {
+      const media = list[next++];
+      if (cachedLanPreview(device, media)) continue; // the same-Wi-Fi loader got it meanwhile
+      const name = media.filename || media.name;
+      try {
+        const blob = await getThumb(name);
+        if (isCancelled?.()) return;
+        rememberPreview(previewKey(device, media), blob);
+        loaded += 1;
+        onPreview?.(name);
+      } catch (err) {
+        failed += 1;
+        // the connection itself is gone: stop instead of failing every remaining file
+        if (!['not-found', 'unavailable', 'too-large', 'thumb-timeout', 'busy'].includes(err?.reason)) fatal = err;
+      }
+    }
+  };
+  await Promise.all([worker(), worker(), worker()]);
+  return { loaded, failed, ...(fatal && { error: fatal }) };
+}
+
 // ---------------------------------------------
 // Freeze: show ONE image on the display until Unfreeze. The choice is kept only on the Pi
 // (data/freeze.json, served by lan_upload.py /lan-freeze), never in the cloud database, so it

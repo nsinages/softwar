@@ -28,6 +28,12 @@ const uploader = createP2PUploader({ createRtcSession, getRtcSession, reportRtcS
 /** Send one file to one display over WebRTC (same result shape as transferApi.sendFileDirect). */
 export const sendFileP2P = (device, file, opts) => uploader.sendFileP2P(device, file, opts);
 
+/** The display's small JPEG preview of `name` over the remote connection (Media page, any network). */
+export const getThumbP2P = (device, name, opts) => uploader.getThumbP2P(device, name, opts);
+
+/** Does this display send previews over a remote connection (opens one if needed)? */
+export const thumbsSupportedP2P = (device, opts) => uploader.thumbsSupported(device, opts);
+
 /** Close every remote connection (end of a deployment, page left). */
 export const closeAllP2P = () => uploader.closeAll();
 

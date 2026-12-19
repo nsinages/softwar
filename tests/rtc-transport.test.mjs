@@ -255,6 +255,34 @@ test('lanes: offers are answered over the main channel; refusals and older displ
   assert.equal(starts[0].striped, undefined);
 });
 
+test('previews: the display sends its JPEG in chunks; missing files and older displays fail cleanly', async () => {
+  const big = new Uint8Array(crypto.randomBytes(70 * 1024 + 5));
+  const small = new Uint8Array(crypto.randomBytes(900));
+  const c = await ready({ sim: { thumbs: { 'clip.mp4': big, 'a b.jpg': small } } });
+  assert.equal(c.ch.supportsThumbs(), true);
+  const [b1, b2] = await Promise.all([c.ch.getThumb('clip.mp4'), c.ch.getThumb('a b.jpg')]);
+  assert.equal(b1.type, 'image/jpeg');
+  assert.deepEqual(new Uint8Array(await b1.arrayBuffer()), big);
+  assert.deepEqual(new Uint8Array(await b2.arrayBuffer()), small);
+  await assert.rejects(c.ch.getThumb('gone.jpg'), { reason: 'not-found' });
+  assert.equal((await send(c.ch, jpeg(5000))).ok, true, 'uploads still work on the same connection');
+  const old = await ready();
+  assert.equal(old.ch.supportsThumbs(), false);
+  await assert.rejects(old.ch.getThumb('a.jpg'), { reason: 'thumbs-unsupported' });
+});
+
+test('previews: a damaged or missing chunk is refused, and a lost connection ends pending previews', async () => {
+  const c = await ready({ sim: { thumbs: { 'x.jpg': new Uint8Array(10) } } });
+  c.simulator.connCtrl = (m) => {
+    if (m.t === 'thumb-get') c.simulator.send({ t: 'thumb', id: m.id, i: 1, n: 2, size: 10, mime: 'image/jpeg', data: 'AAAA' });
+  };
+  await assert.rejects(c.ch.getThumb('x.jpg'), { reason: 'protocol' });
+  c.simulator.connCtrl = () => {}; // display goes quiet
+  const pending = c.ch.getThumb('x.jpg');
+  c.ch.close();
+  await assert.rejects(pending, (e) => e instanceof RtcTransferError);
+});
+
 test('a lost connection mid-transfer fails the file (no silent retry) and later sends fail fast', async () => {
   const c = await ready({ sim: { behaviour: { closeAfterBytes: 100_000 } } });
   await assert.rejects(send(c.ch, jpeg(500_000)), (e) => e.reason === 'connection-lost' && e.started === true);
@@ -318,6 +346,35 @@ test('uploader opens lanes to a display that offers them, uses them, and closes 
   up.closeAll();
   await new Promise((res) => setTimeout(res, 10));
   assert.ok(w.peers.every((pc) => pc.connectionState === 'closed'));
+});
+
+test('uploader previews reuse one connection, open no lanes, and the next upload shares it', async () => {
+  const jpg = new Uint8Array(crypto.randomBytes(30_000));
+  const w = fakeWorld({ [DEV]: { simOpts: { lanes: 6, thumbs: { 'a.jpg': jpg, 'v.mp4': jpg } } } });
+  const up = createP2PUploader(w.deps);
+  assert.equal(await up.thumbsSupported(piDevice(DEV)), true);
+  const blobs = await Promise.all(['a.jpg', 'v.mp4'].map((n) => up.getThumbP2P(piDevice(DEV), n)));
+  assert.deepEqual(new Uint8Array(await blobs[1].arrayBuffer()), jpg);
+  await assert.rejects(up.getThumbP2P(piDevice(DEV), 'nope.jpg'), { reason: 'not-found' });
+  await new Promise((res) => setTimeout(res, 50));
+  assert.equal(w.peers.length, 1, 'previews use the main connection only (no lanes)');
+  assert.equal((await up.sendFileP2P(piDevice(DEV), new File([await jpeg(1000).arrayBuffer()], 'up.jpg'))).ok, true);
+  await new Promise((res) => setTimeout(res, 100));
+  assert.equal(w.peers.filter((pc) => pc.label === RTC_CHANNEL_LABEL).length, 1, 'the upload reused the preview connection');
+  assert.ok(w.peers.length > 1, 'lanes start with the first file');
+  up.closeAll();
+});
+
+test('uploader previews: older display says unsupported; feature off never connects', async () => {
+  const w = fakeWorld({ [DEV]: {} });
+  const up = createP2PUploader(w.deps);
+  assert.equal(await up.thumbsSupported(piDevice(DEV)), false);
+  await assert.rejects(up.getThumbP2P(piDevice(DEV), 'a.jpg'), { reason: 'thumbs-unsupported' });
+  up.closeAll();
+  const off = createP2PUploader({ ...w.deps, getP2PConfig: () => ({ enabled: false, iceServers: [] }) });
+  const before = w.peers.length;
+  await assert.rejects(off.getThumbP2P(piDevice(DEV), 'a.jpg'), { reason: 'p2p-disabled' });
+  assert.equal(w.peers.length, before);
 });
 
 test('17/18. legacy display or feature off: clear message, no connection attempted', async () => {

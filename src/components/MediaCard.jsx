@@ -17,6 +17,7 @@ import {
 import { piMediaUrl } from '../api/piApi';
 import { isCloudDevice } from '../api/cloudApi';
 import { getThumbnail, cachedThumbnail } from '../api/thumbApi';
+import { p2pAvailable } from '../api/p2pUpload';
 
 const IMAGE_EXTS = /\.(jpg|jpeg|png|gif|webp)$/i;
 const VIDEO_EXTS = /\.(mp4|m4v|webm|mov)$/i;
@@ -165,7 +166,8 @@ export default function MediaCard({ media, device, isCurrent, onDelete, onPrevie
   const isYouTube = mediaType === 'youtube';
   const lanUrl = device && !isYouTube ? piMediaUrl(device, filename, media) : null;
   // lanPreview: small picture made by the display over the same Wi-Fi (images and videos)
-  const cloudImage = mediaType === 'image' && isCloudDevice(device) && !lanPreview;
+  // (the old tunnel receiver's thumbnails; a REV5+ display sends its pictures over the remote connection instead)
+  const cloudImage = mediaType === 'image' && isCloudDevice(device) && !lanPreview && !p2pAvailable(device);
   const thumb = useCloudThumbnail(device, media, cloudImage);
   const previewUrl = lanUrl || (mediaType === 'image' ? lanPreview : null) || (cloudImage ? thumb.url : null);
   const pictureUrl = mediaType === 'image' ? previewUrl : lanPreview;

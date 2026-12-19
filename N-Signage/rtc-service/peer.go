@@ -88,6 +88,9 @@ type peer struct {
 	dead     map[uint32]bool // transfers ended early: their in-flight DATA frames are ignored
 	timers   map[string]*time.Timer
 	lanes    map[int]*lane
+	// Media-page previews (thumbs.go)
+	thumbSem    chan struct{}
+	thumbQueued int
 }
 
 // stunOnly keeps stun:/stuns: URLs from the offer; TURN is never configured (contract §6.1).
@@ -356,7 +359,7 @@ func (p *peer) onHello(m map[string]any) {
 		"t": "hello", "proto": protocolV, "service": serviceName, "version": version,
 		"deviceId": p.s.deviceID, "sessionId": p.o.SessionID, "proof": p.o.ProofNonce,
 		"maxFrame": frame, "maxFileBytes": p.fileLimit(), "freeBytes": free, "window": defaultWindow,
-		"lanes": maxLanes,
+		"lanes": maxLanes, "thumbs": true,
 	})
 	p.touch()
 	logf("session %s: browser verified the session (hello)", p.id)
@@ -377,6 +380,8 @@ func (p *peer) onConnCtrl(m map[string]any) {
 		p.sendCtrl(0, map[string]any{"t": "pong", "n": n})
 	case "lane-offer":
 		go p.onLaneOffer(m)
+	case "thumb-get":
+		p.onThumbGet(m)
 	case "bye":
 		p.close("bye", false)
 	case "error":
