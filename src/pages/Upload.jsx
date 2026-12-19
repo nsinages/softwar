@@ -26,6 +26,7 @@ import { p2pAvailable, p2pUnavailableReason, sendFileP2P, closeAllP2P, P2P_TEXT,
 import { armRemoteUpload } from '../api/webrtcApi';
 import { IMAGE_EXTS, VIDEO_EXTS } from '../../shared/mediaTypes';
 import { fitImageForDisplay } from '../utils/fitImageForDisplay';
+import { useWakeLock } from '../hooks/useWakeLock';
 import UploadPanel from '../components/UploadPanel';
 import TransferStatus from '../components/TransferStatus';
 import { isActive } from '../utils/transferFormat';
@@ -68,6 +69,8 @@ export default function Upload() {
 
   // Remote (WebRTC) connections are per deployment: none may stay open after leaving the page
   useEffect(() => () => closeAllP2P(), []);
+  // The phone screen must stay on while sending: a sleeping phone pauses the page and the upload
+  useWakeLock(step === STEP.UPLOADING);
 
   const devicesList = useMemo(() => {
     let list = getDevices();
@@ -687,7 +690,7 @@ export default function Upload() {
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
                   <div className="alert alert-info" style={{ fontSize: 'var(--text-xs)', alignItems: 'center' }}>
                     <Loader2 size={14} className="spinner" style={{ border: 'none', animation: 'spin 0.8s linear infinite' }} />
-                    <span style={{ flex: 1 }}>Sending to each display in turn. Please keep this browser window open.</span>
+                    <span style={{ flex: 1 }}>Sending to each display in turn. Keep this page open and on screen (do not switch apps) until every file is done.</span>
                     <button type="button" className="btn btn-ghost btn-sm" onClick={cancelAll}><X size={12} /> Cancel all</button>
                   </div>
 
