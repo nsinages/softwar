@@ -1,4 +1,4 @@
-"""Build the N-Signage employee deployment guide (PDF + plain source files + the remote-upload package + the YouTube folder).
+"""Build the N-Signage employee deployment guide (PDF + plain source files + the remote-upload package + the YouTube and Freeze folders).
 
 python scripts/build-pi-guide.py <pi-files> <mpv-agent> <out.pdf> <out-dir> <boot-splash> <frames> <rtc-package.tar.gz> <rtc-service>
   pi-files     flat copies of the reference Pi's files (player.py, v3_app.py, app.py, ...)
@@ -25,8 +25,8 @@ RTC_PKG = sys.argv[7]     # the REV5 remote-upload package (tar.gz)
 RTC_SRC = sys.argv[8]     # repo N-Signage/rtc-service (unit + installer, printed for reference)
 PKG_NAME = os.path.basename(RTC_PKG)
 PKG_SHA = hashlib.sha256(open(RTC_PKG, "rb").read()).hexdigest()
-REV, DATE = "REV6", "18 Dec 2026"
-FILES = "REV6-files"   # folder next to the PDF
+REV, DATE = "REV7", "19 Dec 2026"
+FILES = "REV7-files"   # folder next to the PDF
 
 F = "C:/Windows/Fonts/"
 pdfmetrics.registerFont(TTFont("Body", F + "arial.ttf"))
@@ -144,21 +144,39 @@ def table(rows, widths, header=True, mono_first=False):
 # ------------------------------------------------------------------ cover
 story.append(Paragraph("N-SIGNAGE", ParagraphStyle("t0", parent=h1, fontSize=24, leading=28, spaceBefore=0)))
 story.append(Paragraph("EMPLOYEE COPY-PASTE DEPLOYMENT GUIDE", ParagraphStyle("t1", parent=h1, fontSize=15, textColor=INK)))
-P("V2 + V3 + Same-Wi-Fi Upload + Boot Screen + Upload From Any Network + <b>YouTube Videos</b> &nbsp;•&nbsp; <b>REVISION 6</b> &nbsp;•&nbsp; 18 DEC 2026 &nbsp;•&nbsp; replaces REV5", small)
+P("V2 + V3 + Same-Wi-Fi Upload + Boot Screen + Upload From Any Network + YouTube Videos + <b>Freeze</b> &nbsp;•&nbsp; <b>REVISION 7</b> &nbsp;•&nbsp; 19 DEC 2026 &nbsp;•&nbsp; replaces REV6", small)
 story.append(Spacer(1, 6))
 P("<b>Tested end to end</b> on a Raspberry Pi 3B+ running Raspberry Pi OS (Debian 13 trixie, 64-bit) with the desktop "
   "(labwc) logged in automatically as the first user (uid 1000). Every command and file below is the exact one running "
   "on that reference Pi (display <font name='Mono'>205b0538eeec019d</font>), which received an image from a phone on a "
-  "different network and downloaded and played a full YouTube video on 18 Dec 2026.")
-P("<b>Pi already on REV5?</b> Only section 11 “From REV5” is needed: copy one folder to the Pi and run one command "
-  "(about 5 minutes). <b>Pi on REV4?</b> Section 11 “From REV4”, then “From REV5”.")
+  "different network and downloaded and played a full YouTube video on 18 Dec 2026, and was frozen on one image and on "
+  "one video from the website on 19 Dec 2026.")
+P("<b>Pi already on REV6?</b> Only section 11 “From REV6” is needed: copy one folder to the Pi and run one command "
+  "(about 1 minute). <b>Pi on REV5?</b> Section 11 “From REV5”, then “From REV6”. <b>Pi on REV4?</b> “From REV4”, "
+  "then “From REV5”, then “From REV6”.")
 P("<b>How to paste a file:</b> run the <font name='Mono'>sudo nano …</font> line, paste the code, then "
   "<b>Ctrl+O → Enter → Ctrl+X</b>. Long lines are wrapped, never cut off: a line that starts with an orange "
   "<font name='Mono' color='#c2410c'>»</font> continues the line above it — join the two lines and remove the "
   "<font name='Mono' color='#c2410c'>»</font>. To avoid that, copy the files instead: every file is also attached to "
-  "this PDF (paperclip / attachments panel) and saved next to it in the <font name='Mono'>REV6-files</font> folder (same folder layout as on the Pi).")
+  "this PDF (paperclip / attachments panel) and saved next to it in the <font name='Mono'>REV7-files</font> folder (same folder layout as on the Pi).")
 
-story.append(Paragraph("New in REV6", h2))
+story.append(Paragraph("New in REV7", h2))
+table([
+    ["Area", "REV7 change"],
+    ["Freeze", "On the website's Media page every image and video card has a <b>snowflake</b> button (also "
+               "<b>Freeze on display</b> in the preview window). Press it and the display shows <b>only that image</b> "
+               "(no time limit), or plays <b>only that video</b> on repeat (also a YouTube video), until "
+               "<b>Unfreeze</b>. A blue banner on the Media page says what is frozen. The choice is kept <b>only on the "
+               "Pi</b> (<font name='Mono'>data/freeze.json</font>), never in the website's database, so it works from a "
+               "phone or computer on the <b>same Wi-Fi</b> as the display (like previews). Deleting the frozen file "
+               "ends the freeze."],
+    ["Pi files", "<font name='Mono'>app/lan_upload.py</font> answers <font name='Mono'>/lan-freeze</font> (refuses other "
+                 "websites and a different Pi at the same address); <font name='Mono'>player/player.py</font> plays only "
+                 "the frozen file; <font name='Mono'>player/durations.lua</font> holds a frozen image with no time limit "
+                 "(section 4). Upgrade with one command: <font name='Mono'>install-freeze.sh</font> (section 4E, 11)."],
+], [32 * mm, 146 * mm])
+
+story.append(Paragraph("Included from REV6", h2))
 table([
     ["Area", "REV6 change"],
     ["YouTube videos", "On the website's Upload page, <b>Play a YouTube video</b>: paste a YouTube link and send it like a "
@@ -289,10 +307,12 @@ story.append(PageBreak())
 # ------------------------------------------------------------------ 4 source files
 story.append(Paragraph("4. SOURCE FILES — CREATE / OPEN → PASTE THE MATCHING CODE", h1))
 P("Ctrl+O → Enter → Ctrl+X after each file. Tags: <font color='#0f7b3f'><b>[NEW]</b></font> file did not exist in REV2, "
-  "<font color='#b45309'><b>[UPDATED]</b></font> replaces older code (REV6 changes the player, app.py, lan_upload.py and the cloud agent, and adds youtube.py), [UNCHANGED] same "
+  "<font color='#b45309'><b>[UPDATED]</b></font> replaces older code (REV7 changes the player, durations.lua and lan_upload.py for Freeze), [UNCHANGED] same "
   "as REV2 (repeated so this guide is complete on its own).")
 
 file_section("player/player.py", "/home/ns/n-signage/player/player.py", f"{REPO}/player.py", "UPDATED",
+             "<b>REV7:</b> Freeze: while <font name='Mono'>data/freeze.json</font> names a file on the Pi, only that file "
+             "plays (a video on repeat); a deleted frozen file ends the freeze. "
              "<b>REV6:</b> plays YouTube videos: a <font name='Mono'>.yt</font> link file in the media folder is replaced in the "
              "playlist by its downloaded video (from <font name='Mono'>data/youtube</font>) once the download is finished; "
              "until then it is skipped. Needs <font name='Mono'>player/youtube.py</font> next to it. "
@@ -300,7 +320,8 @@ file_section("player/player.py", "/home/ns/n-signage/player/player.py", f"{REPO}
              "time set on the website. <b>REV4:</b> starts mpv already rotated (<font name='Mono'>--video-rotate</font>), so a Vertical TV never shows the first video upright. "
              "Draws with the GPU (<font name='Mono'>--vo=gpu,wlshm</font>) so video plays smoothly, and adds the TV position (Horizontal / Vertical): reads <font name='Mono'>data/display.json</font> written by "
              "the cloud agent and applies it to mpv live, without restarting playback.")
-file_section("player/durations.lua", "/home/ns/n-signage/player/durations.lua", f"{REPO}/durations.lua", "NEW",
+file_section("player/durations.lua", "/home/ns/n-signage/player/durations.lua", f"{REPO}/durations.lua", "UPDATED",
+             "<b>REV7:</b> a frozen image is shown with no time limit until Unfreeze. "
              "<b>REV5:</b> per-image display time. Each time mpv opens an image (on every round of the playlist) it reads "
              "<font name='Mono'>data/durations.json</font>, saved by the cloud agent from the website, and shows that image "
              "for its own time; other images use the default 10 s. A time changed on the website applies the next time the "
@@ -335,7 +356,9 @@ file_section("V2 API app.py", "/home/ns/n-signage/app/app.py", f"{PI}/app.py", "
 file_section("app/lan_upload.py", "/home/ns/n-signage/app/lan_upload.py", f"{REPO}/lan_upload.py", "UPDATED",
              "Small page at <font name='Mono'>http://&lt;pi-ip&gt;:5000/lan-upload</font>. The website opens it in a "
              "pop-up and hands it the chosen file; it only accepts files from software.nsinages.in and checks that "
-             "the Pi is the one the user picked. <b>REV6:</b> the preview of a YouTube link is the first frame of its "
+             "the Pi is the one the user picked. <b>REV7:</b> <font name='Mono'>/lan-freeze</font> for the website's Freeze "
+             "button: saves <font name='Mono'>data/freeze.json</font>; only from the N-Signage website and only for this "
+             "Pi's device id. <b>REV6:</b> the preview of a YouTube link is the first frame of its "
              "downloaded video. <b>REV4:</b> also <font name='Mono'>/lan-thumb/&lt;file&gt;</font> — a "
              "small JPEG of each image / video frame, made with ffmpeg and cached in "
              "<font name='Mono'>data/thumbs</font> — and full-file previews for the website's Media page. It copies each "
@@ -378,11 +401,11 @@ P("Replaces the Raspberry Pi boot screens with the N-Sinages animation, turned t
   "(about 3 minutes, shown from the next boot).")
 story.append(Paragraph("Animation frames — copy, do not type", h2))
 P("150 pictures <font name='Mono'>frame-000.png … frame-149.png</font> (12 MB), 10 per second. They are in "
-  "<font name='Mono'>REV6-files/usr/share/n-signage/splash-frames</font> next to this PDF (not attached to the PDF: too "
-  "big). From the laptop, in the folder that holds REV6-files (replace &lt;pi-ip&gt; with the Pi's address, "
+  "<font name='Mono'>REV7-files/usr/share/n-signage/splash-frames</font> next to this PDF (not attached to the PDF: too "
+  "big). From the laptop, in the folder that holds REV7-files (replace &lt;pi-ip&gt; with the Pi's address, "
   "<font name='Mono'>hostname -I</font> on the Pi):")
 commands([
-    "scp -r REV6-files/usr/share/n-signage/splash-frames ns@<pi-ip>:/tmp/",
+    "scp -r REV7-files/usr/share/n-signage/splash-frames ns@<pi-ip>:/tmp/",
 ])
 P("Then on the Pi:")
 commands([
@@ -420,7 +443,7 @@ P("How it works: when the customer opens the Upload page, the website tells the 
   "<font name='Mono'>/api/upload</font> as a same-Wi-Fi upload. Nothing listens on a public port; the display only makes "
   "outgoing connections. Same-Wi-Fi upload keeps working exactly as before.")
 story.append(Paragraph("The package — copy, do not type", h2))
-P(f"<font name='Mono'>{PKG_NAME}</font> (14 MB) is in <font name='Mono'>REV6-files</font> next to this PDF. It contains "
+P(f"<font name='Mono'>{PKG_NAME}</font> (14 MB) is in <font name='Mono'>REV7-files</font> next to this PDF. It contains "
   "the service program 1.0.2 for every Pi (64-bit and 32-bit Raspberry Pi OS), the systemd unit, cloud agent 2.1-ns5, the "
   "installer and checksums. The installer checks the checksums, picks the right program for the Pi, backs up the old "
   "cloud agent and starts everything. It is installed in section 6B, after the first boot (it needs the "
@@ -478,6 +501,27 @@ file_section("install-youtube.sh", f"in {FILES}/youtube/ — run it, do not past
              "current yt-dlp into the API's venv, adds the weekly update timer and restarts the services. Safe to run again. "
              "<font name='Mono'>--status</font> shows the download state.", nano=False, copy=False)
 
+story.append(Paragraph("4E. FREEZE (REV7)", h1))
+P("How it works: on the Media page (same Wi-Fi as the display) the customer presses the <b>snowflake</b> on an image or "
+  "video card, or <b>Freeze on display</b> in the preview window. The website sends the file name straight to the "
+  "display (<font name='Mono'>http://&lt;pi-ip&gt;:5000/lan-freeze</font>, or through the small N-Signage window). The "
+  "display saves it in <font name='Mono'>/home/ns/n-signage/data/freeze.json</font>; within 3 s the player shows only that "
+  "image, with no time limit, or plays only that video on repeat. <b>Unfreeze</b> deletes the file and the normal playlist "
+  "comes back. The website's database never stores it. A fresh Pi already has Freeze from the files of section 4; "
+  "<font name='Mono'>install-freeze.sh</font> is for upgrading a REV6 Pi (section 11).")
+_frdir = os.path.join(OUT_DIR, "freeze")
+os.makedirs(_frdir, exist_ok=True)
+for _name in ("lan_upload.py", "player.py", "durations.lua", "install-freeze.sh"):
+    with open(os.path.join(REPO, _name), encoding="utf-8") as _fh:
+        _txt = _fh.read().replace("\r\n", "\n")
+    with open(os.path.join(_frdir, _name), "w", encoding="utf-8", newline="\n") as _fh:
+        _fh.write(_txt)
+file_section("install-freeze.sh", f"in {FILES}/freeze/ — run it, do not paste", f"{REPO}/install-freeze.sh", "NEW",
+             "<font name='Mono'>sudo bash install-freeze.sh</font> copies lan_upload.py, player.py and durations.lua into "
+             "place (each replaced file is kept once as <font name='Mono'>&lt;file&gt;.pre-freeze.bak</font>) and restarts "
+             "the API and the player. Safe to run again. <font name='Mono'>--status</font> shows what is frozen.",
+             nano=False, copy=False)
+
 # ------------------------------------------------------------------ 5 permissions + hotspot
 story.append(PageBreak())
 story.append(Paragraph("5. PERMISSIONS + HOTSPOT PROFILE — COMMANDS", h1))
@@ -516,9 +560,9 @@ P("<font name='Mono'>n-signage-upload</font> and <font name='Mono'>n-signage-tun
   "<font name='Mono'>systemd-analyze verify</font> should print nothing.", small)
 
 story.append(Paragraph("6B. UPLOAD FROM ANY NETWORK — INSTALL (after the reboot)", h1))
-P("<b>Step 1 — on the laptop</b> (PowerShell or Terminal, in the folder that holds REV6-files). Replace "
+P("<b>Step 1 — on the laptop</b> (PowerShell or Terminal, in the folder that holds REV7-files). Replace "
   "&lt;pi-ip&gt; with the Pi's address; type the Pi password when asked and wait for 100%:")
-commands([f"scp REV6-files/{PKG_NAME} ns@<pi-ip>:/tmp/"])
+commands([f"scp REV7-files/{PKG_NAME} ns@<pi-ip>:/tmp/"])
 P("<b>Step 2 — log in to the Pi</b> (still on the laptop):")
 commands(["ssh ns@<pi-ip>"])
 P("The prompt changes to <font name='Mono'>ns@…:~ $</font>. Everything below runs <b>on the Pi</b>, not in PowerShell.")
@@ -549,7 +593,7 @@ P("In the <font name='Mono'>--status</font> output check: <font name='Mono'>\"st
   "network (shop/home broadband or a phone hotspot). Stay logged in for section 6C.")
 
 story.append(Paragraph("6C. YOUTUBE VIDEOS — INSTALL (after 6B)", h1))
-P("<b>Step 1 — on the laptop</b>, in the folder that holds REV6-files (a second PowerShell window, or type "
+P("<b>Step 1 — on the laptop</b>, in the folder that holds REV7-files (a second PowerShell window, or type "
   "<font name='Mono'>exit</font> to leave the Pi first):")
 commands([f"scp -r {FILES}/youtube ns@<pi-ip>:/tmp/", "ssh ns@<pi-ip>"])
 P("<b>Step 2 — on the Pi</b> (the display needs internet: this downloads yt-dlp, about 1 minute):")
@@ -598,6 +642,10 @@ table([
     ["sudo ss -lntup | grep -E ':5000|:5002|:8080|:50500|:5081'", "All five listening; 5081 only on 127.0.0.1 (the remote-upload "
                                                                   "service's local health page). 8090 is gone since REV3."],
     ["/home/ns/n-signage/venv/bin/yt-dlp --version", "2026.12.12 or newer (YouTube videos, section 6C)."],
+    ["curl -fsS http://127.0.0.1:5000/lan-freeze", "{\"deviceId\":\"…\",\"file\":null} with the 16 characters of "
+                                                   "device_identity.json (Freeze, section 4E; file = the frozen file while frozen)."],
+    ["journalctl -u n-signage-player -b --no-pager | grep -o 'nsdurations-freeze=[^ ]*'",
+     "nsdurations-freeze=/home/ns/n-signage/data/freeze.json"],
     ["journalctl -u n-signage-player -b --no-pager | grep 'YouTube links'",
      "YouTube links: yt-dlp /home/ns/n-signage/venv/bin/yt-dlp, up to 720p (1080p on a Pi 4 / 5). "
      "“NOT INSTALLED” = run section 6C."],
@@ -641,6 +689,11 @@ table([
     ["Image display time", "Media page → choose the display → under an image, <b>Show for [ ] seconds</b> (1–3600; "
                            "empty = default 10 s) → Enter. The TV uses it the next time that image comes up (within one "
                            "round of the playlist), and on every round after that. Videos always play to the end."],
+    ["Freeze", "Media page, same Wi-Fi as the display → the <b>snowflake</b> under an image or video (or "
+               "<b>Freeze on display</b> in the preview window). Within 3 s the TV shows only that image, or plays only "
+               "that video on repeat. A blue banner says “The display is frozen on …”. Press <b>Unfreeze</b> (banner, card "
+               "or preview) to go back to the normal playlist. If the small N-Signage window opens, allow pop-ups. Deleting "
+               "the frozen file also ends the freeze."],
     ["Media previews", "Media page, same Wi-Fi as the display. Chrome asks once: “… wants to access other devices on your "
                        "local network” → <b>Allow</b>. Then the cards show pictures by themselves; click a card for the full "
                        "picture or video. If it was blocked: click the icon left of the address → Local network access → "
@@ -660,14 +713,34 @@ table([
     ["Customer Wi-Fi password", "Saved by the Wi-Fi setup page in NetworkManager"],
     ["Hotspot password", "N-Signage-Setup profile (section 5)"],
 ], [50 * mm, 128 * mm])
-P("REV5 and REV6 add no new secret: YouTube links need no account or key; the remote-upload service signs in with the same <font name='Mono'>cloud_secret</font>. "
+P("REV5, REV6 and REV7 add no new secret: YouTube links need no account or key, Freeze keeps only a file name in "
+  "<font name='Mono'>data/freeze.json</font>; the remote-upload service signs in with the same <font name='Mono'>cloud_secret</font>. "
   "REV2's receiver private key, Cloudflare tunnel credential, /etc/n-signage-tunnel.env and Cloudflare API token are no "
   "longer used.", small)
 
 # ------------------------------------------------------------------ errors
 story.append(PageBreak())
 story.append(Paragraph("10. ERRORS FOUND — CAUSE AND FIX", h1))
-P("Found while installing and testing on the reference Pi (13 and 17–18 Dec 2026). Every fix is already part of the sections above.")
+P("Found while installing and testing on the reference Pi (13 and 17–19 Dec 2026). Every fix is already part of the sections above.")
+story.append(Paragraph("Found in REV7 testing (Freeze)", h2))
+table([
+    ["Error seen", "Cause", "Fix"],
+    ["Media page: “Not allowed from this website.” after pressing the snowflake.",
+     "The display only accepts Freeze from the N-Signage website (and a website test server on the same computer). "
+     "The first test build only allowed port 5173 of a test server.",
+     "Fixed in REV7's <font name='Mono'>lan_upload.py</font>. Use https://software.nsinages.in; if it still appears, "
+     "run section 11 “From REV6” again."],
+    ["“Could not reach the display on this Wi-Fi.”",
+     "The phone / computer is on another network, or Chrome's local network access is blocked.",
+     "Join the display's Wi-Fi. Allow “local network access” (icon left of the address) or allow pop-ups so the small "
+     "N-Signage window can open."],
+    ["“Freeze needs the newer software on this display” or “The display did not answer”.",
+     "The display still has the REV6 (or older) files.",
+     "Section 11 “From REV6”."],
+    ["Frozen, but the TV still changes picture.",
+     "Old <font name='Mono'>player.py</font> or <font name='Mono'>durations.lua</font> (copied by hand, one missed).",
+     "<font name='Mono'>sudo bash install-freeze.sh --status</font> must say “freeze-aware” twice; run the installer again."],
+], [52 * mm, 58 * mm, 68 * mm])
 story.append(Paragraph("Found in REV6 testing (YouTube videos)", h2))
 table([
     ["Error seen", "Cause", "Fix"],
@@ -726,9 +799,9 @@ table([
      "Run <font name='Mono'>ssh ns@&lt;pi-ip&gt;</font> first; paste the Pi commands only after the prompt shows "
      "<font name='Mono'>ns@…</font>, one line at a time (section 6B)."],
     ["<font name='Mono'>scp</font>: “Could not resolve hostname &lt;pi-ip&gt;” or “No such file or directory”.",
-     "&lt;pi-ip&gt; was not replaced, or the command ran outside the folder that holds REV6-files.",
+     "&lt;pi-ip&gt; was not replaced, or the command ran outside the folder that holds REV7-files.",
      "Use the Pi's address (<font name='Mono'>hostname -I</font> on the Pi or the Devices page); run scp in the folder "
-     "that holds REV6-files."],
+     "that holds REV7-files."],
     ["ssh/scp: <font name='Mono'>WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED</font>.",
      "The Pi was re-flashed (new SD card image), so its key changed.",
      "On the laptop: <font name='Mono'>ssh-keygen -R &lt;pi-ip&gt;</font>, then connect again."],
@@ -846,10 +919,23 @@ table(errs, [52 * mm, 58 * mm, 68 * mm])
 P("<b>Heat:</b> a Pi 3B+ without a heatsink slows itself down above 60 °C "
   "(<font name='Mono'>vcgencmd get_throttled</font> shows 0x80008). Fit a heatsink or a small fan in closed TV mounts.", small)
 
-story.append(Paragraph("11. UPGRADE A PI THAT ALREADY RUNS REV5, REV4, REV3 OR REV2", h1))
+story.append(Paragraph("11. UPGRADE A PI THAT ALREADY RUNS REV6, REV5, REV4, REV3 OR REV2", h1))
+story.append(Paragraph("From REV6 (Freeze)", h2))
+P("One step. On the laptop, in the folder that holds REV7-files:")
+commands([f"scp -r {FILES}/freeze ns@<pi-ip>:/tmp/", "ssh ns@<pi-ip>"])
+P("Then on the Pi:")
+commands([
+    "cd /tmp/freeze",
+    "sudo bash install-freeze.sh",
+    "sudo bash install-freeze.sh --status",
+])
+P("Expected: “<font name='Sym'>✓</font> Freeze installed”, then the status shows <font name='Mono'>{\"deviceId\":\"…\",\"file\":null}</font> and "
+  "“freeze-aware” twice. To undo: copy each <font name='Mono'>*.pre-freeze.bak</font> in "
+  "<font name='Mono'>/home/ns/n-signage/app</font> and <font name='Mono'>/home/ns/n-signage/player</font> back over its file "
+  "and restart <font name='Mono'>n-signage-api n-signage-player</font>.", small)
 story.append(Paragraph("From REV5 (YouTube videos)", h2))
-P("Two steps. On the laptop, in the folder that holds REV6-files:")
-commands([f"scp REV6-files/{PKG_NAME} ns@<pi-ip>:/tmp/", f"scp -r {FILES}/youtube ns@<pi-ip>:/tmp/", "ssh ns@<pi-ip>"])
+P("Two steps. On the laptop, in the folder that holds REV7-files:")
+commands([f"scp REV7-files/{PKG_NAME} ns@<pi-ip>:/tmp/", f"scp -r {FILES}/youtube ns@<pi-ip>:/tmp/", "ssh ns@<pi-ip>"])
 P("Then on the Pi (remote-upload service 1.0.2, so YouTube links also work from another network; then YouTube itself):")
 commands([
     "cd /tmp",
@@ -859,13 +945,14 @@ commands([
     "sudo bash install-youtube.sh",
     "sudo bash install-youtube.sh --status",
 ])
-P("Check the rtc health line shows <font name='Mono'>\"version\": \"1.0.2\"</font> and the YouTube checks of section 6C. "
+P("Check the rtc health line shows <font name='Mono'>\"version\": \"1.0.2\"</font> and the YouTube checks of section 6C, "
+  "then do “From REV6” above (Freeze). "
   "To undo YouTube: copy each <font name='Mono'>*.pre-youtube.bak</font> in <font name='Mono'>/home/ns/n-signage/app</font> "
   "and <font name='Mono'>/home/ns/n-signage/player</font> back over its file and restart "
   "<font name='Mono'>n-signage-api n-signage-player n-signage-cloud</font>.", small)
 story.append(Paragraph("From REV4 (upload from any network)", h2))
-P("Three steps on a REV4 Pi: this package, then “Image display time” below, then “From REV5” above. On the laptop, in the folder that holds REV6-files:")
-commands([f"scp REV6-files/{PKG_NAME} ns@<pi-ip>:/tmp/", "ssh ns@<pi-ip>"])
+P("Three steps on a REV4 Pi: this package, then “Image display time” below, then “From REV5” above. On the laptop, in the folder that holds REV7-files:")
+commands([f"scp REV7-files/{PKG_NAME} ns@<pi-ip>:/tmp/", "ssh ns@<pi-ip>"])
 P("Then on the Pi:")
 commands([
     "cd /tmp",
@@ -878,9 +965,9 @@ P("Check <font name='Mono'>\"state\": \"ready\"</font>, agent 2.1-ns4 and the ne
   "<font name='Mono'>sudo ./install-rtc-service.sh --uninstall</font> (restores the previous cloud agent). "
   "Then do “Image display time” below, then the YouTube part of “From REV5” (from <font name='Mono'>scp -r</font>).", small)
 story.append(Paragraph("Image display time (REV4, and Pis set up with the first REV5 print)", h2))
-P("On the laptop, in the folder that holds REV6-files:")
+P("On the laptop, in the folder that holds REV7-files:")
 commands([
-    "scp REV6-files/home/ns/n-signage/player/player.py REV6-files/home/ns/n-signage/player/durations.lua ns@<pi-ip>:/tmp/",
+    "scp REV7-files/home/ns/n-signage/player/player.py REV7-files/home/ns/n-signage/player/durations.lua ns@<pi-ip>:/tmp/",
     "ssh ns@<pi-ip>",
 ])
 P("Then on the Pi:")
@@ -936,8 +1023,8 @@ def on_page(c, doc):
 
 os.makedirs(OUT_DIR, exist_ok=True)
 doc = BaseDocTemplate(OUT_PDF, pagesize=A4, leftMargin=16 * mm, rightMargin=16 * mm, topMargin=14 * mm,
-                      bottomMargin=18 * mm, title="N-Signage Employee Copy-Paste Deployment Guide REV6",
-                      author="N-Signage", subject="Raspberry Pi display deployment, revision 6 (YouTube videos)")
+                      bottomMargin=18 * mm, title="N-Signage Employee Copy-Paste Deployment Guide REV7",
+                      author="N-Signage", subject="Raspberry Pi display deployment, revision 7 (Freeze)")
 frame = Frame(doc.leftMargin, doc.bottomMargin, doc.width, doc.height, id="f")
 doc.addPageTemplates([PageTemplate(id="p", frames=[frame], onPage=on_page)])
 doc.build(story)
