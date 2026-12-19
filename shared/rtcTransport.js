@@ -25,6 +25,8 @@ import {
 
 const SAVED_NAME_RX = /^[A-Za-z0-9][A-Za-z0-9._ ()-]{0,219}$/;
 const MIN_WINDOW = 64 * 1024;
+const THUMB_TIMEOUT = 90000;       // a video preview is made with ffmpeg on the Pi first
+const THUMB_MAX_BYTES = 1 << 20;   // = maxThumbBytes in rtc-service/thumbs.go
 
 /** Error with a machine reason; `started` = file bytes had already been sent. */
 export class RtcTransferError extends Error {
@@ -65,6 +67,8 @@ export class RtcUploadChannel {
     this.lanes = [];             // extra channels carrying DATA frames (see addLane)
     this.laneDrained = 0;        // bytes that left on lanes that are gone
     this.laneWaits = new Map();  // lane number -> pending lane-offer
+    this.thumbWaits = new Map(); // thumb-get id -> pending preview
+    this.thumbSeq = 0;
     this.helloMsg = null;
 
     try { dc.binaryType = 'arraybuffer'; } catch { /* mock */ }
@@ -123,6 +127,67 @@ export class RtcUploadChannel {
         this.laneWaits.delete(n);
       }
     });
+  }
+
+  // ---- Media-page previews (display service 1.0.4+, contract §6.6b) ---------------------------
+
+  /** Does the display send previews over this connection? (older displays ignore thumb-get) */
+  supportsThumbs() {
+    return this.helloMsg?.thumbs === true;
+  }
+
+  /**
+   * The display's small JPEG preview of media file `name` (the same one same-Wi-Fi previews use).
+   * Rejects with RtcTransferError: not-found | unavailable | busy | too-large | thumb-timeout | connection reasons.
+   */
+  getThumb(name, timeoutMs = THUMB_TIMEOUT) {
+    return new Promise((resolve, reject) => {
+      if (this.closed) { reject(new RtcTransferError(this.closeReason?.reason || 'connection-lost', 'closed')); return; }
+      if (!this.supportsThumbs()) { reject(new RtcTransferError('thumbs-unsupported', 'This display does not send previews yet.')); return; }
+      this.thumbSeq += 1;
+      const id = this.thumbSeq;
+      const w = { parts: [], got: 0, size: -1 };
+      const done = (fn, v) => { clearTimeout(w.timer); this.thumbWaits.delete(id); fn(v); };
+      w.resolve = (v) => done(resolve, v);
+      w.reject = (e) => done(reject, e);
+      w.arm = () => {
+        clearTimeout(w.timer);
+        w.timer = setTimeout(() => w.reject(new RtcTransferError('thumb-timeout', 'The display did not send the preview in time.')), timeoutMs);
+      };
+      w.arm();
+      this.thumbWaits.set(id, w);
+      try {
+        this._send(encodeCtrl({ t: 'thumb-get', id, name }));
+      } catch (err) {
+        w.reject(err instanceof RtcTransferError ? err : new RtcTransferError('connection-lost', err?.message));
+      }
+    });
+  }
+
+  _onThumb(m) {
+    const w = this.thumbWaits.get(m.id);
+    if (!w) return; // timed out already
+    if (m.ok === false) {
+      w.reject(new RtcTransferError(typeof m.reason === 'string' ? m.reason.slice(0, 40) : 'unavailable', 'The display has no preview of this file.'));
+      return;
+    }
+    const bad = () => w.reject(new RtcTransferError('protocol', 'The display sent a damaged preview.'));
+    if (!Number.isInteger(m.i) || !Number.isInteger(m.n) || m.n < 1 || m.n > 128 || m.i !== w.parts.length
+      || !Number.isInteger(m.size) || m.size < 1 || m.size > THUMB_MAX_BYTES || (w.size >= 0 && m.size !== w.size)
+      || m.mime !== 'image/jpeg' || typeof m.data !== 'string') { bad(); return; }
+    let bytes;
+    try {
+      const bin = atob(m.data);
+      bytes = new Uint8Array(bin.length);
+      for (let k = 0; k < bin.length; k += 1) bytes[k] = bin.charCodeAt(k);
+    } catch { bad(); return; }
+    w.size = m.size;
+    w.got += bytes.length;
+    w.parts.push(bytes);
+    if (w.got > w.size) { bad(); return; }
+    if (m.i < m.n - 1) { w.arm(); return; }
+    if (w.got !== w.size) { bad(); return; }
+    w.resolve(new Blob(w.parts, { type: 'image/jpeg' }));
   }
 
   /** Use an OPEN lane DataChannel for DATA frames from now on (also in the middle of a file). */
@@ -244,6 +309,7 @@ export class RtcUploadChannel {
     for (const lane of [...this.lanes]) this._laneLost(lane);
     for (const w of this.laneWaits.values()) w.reject(new RtcTransferError(reason, message));
     this.laneWaits.clear();
+    for (const w of [...this.thumbWaits.values()]) w.reject(new RtcTransferError(reason, message));
     this._wake();
   }
 
@@ -273,6 +339,7 @@ export class RtcUploadChannel {
           else w.reject(new RtcTransferError('lane-refused', 'The display refused the lane.'));
           break;
         }
+        case 'thumb': this._onThumb(m); break;
         case 'error': this._lost(typeof m.reason === 'string' ? m.reason.slice(0, 40) : 'protocol', 'The display reported a connection error.'); return;
         case 'bye': this._lost('connection-lost', 'The display closed the direct connection.'); return;
         default: break; // unknown connection-level messages are ignored (forward compatible)

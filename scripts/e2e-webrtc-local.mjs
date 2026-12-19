@@ -17,6 +17,9 @@
 // E2E_EXTERNAL=1 with E2E_DEVICE_ID + E2E_SECRET + E2E_SERVICE (host:port of its /health): use a
 // WebRTC service started elsewhere (a real Pi through SSH tunnels) instead of building one here;
 // the saved files are then checked on that Pi by whoever started it.
+// E2E_PREVIEWS=1: afterwards open the Media page, where the display's address is unreachable, and wait
+// until every file shows the display's picture, sent over the WebRTC connection (service 1.0.4+).
+// E2E_PREVIEW_MEDIA: JSON list of {name,size,type} already on that display to show as well.
 // E2E_FILES (extra files to send, separated by ";", e.g. real videos). Without ffprobe on this PC a
 // stand-in that reports H.264 is put on the media API's PATH (the Pi's real ffprobe is not tested here).
 // =============================================
@@ -171,7 +174,8 @@ async function main() {
 
   // 3. Owner account + the Pi registered and claimed (Find IP), exactly like production
   const pi = (body) => call('/api/pi/sync', { method: 'POST', headers: { authorization: `Bearer ${secret}`, origin: '' }, body });
-  const piBody = (rtc) => ({ deviceId, username: 'ns', hostname: 'ns', localIp: '192.168.50.20', port: 5000, media: [], agentVersion: '2.1-ns4', protocol: 2, capabilities: ['storage'], storage: { freeBytes: 8e9, totalBytes: 16e9 }, ...(rtc && { rtc }) });
+  let reportedMedia = [];
+  const piBody = (rtc) => ({ deviceId, username: 'ns', hostname: 'ns', localIp: '192.168.50.20', port: 5000, media: reportedMedia, agentVersion: '2.1-ns4', protocol: 2, capabilities: ['storage'], storage: { freeBytes: 8e9, totalBytes: 16e9 }, ...(rtc && { rtc }) });
   if ((await pi(piBody())).status !== 200) throw new Error('Pi registration failed');
   const username = `e2e${crypto.randomBytes(3).toString('hex')}`;
   const password = 'correct horse battery staple';
@@ -258,8 +262,34 @@ async function main() {
       if (/Unable to establish|failed|did not answer|refused|damaged|could not|not a valid/i.test(t) && !/Uploading|Sending/.test(t)) return 'FAIL: ' + t.slice(0, 1500);
       return (t.match(/Checksum verified by the display/g) || []).length >= ${files.length} ? 'OK' : ''; })()`), 600000, 500);
   const seconds = (Date.now() - started) / 1000;
+  if (outcome !== 'OK') { agentStop = true; throw new Error(outcome); }
+
+  // 6b. Media page from "another network": pictures over the same WebRTC connection
+  if (process.env.E2E_PREVIEWS === '1') {
+    const isVideo = (n) => /\.(mp4|mov|mkv|webm|avi|m4v)$/i.test(n);
+    reportedMedia = [...files.map(([n, d]) => ({ name: n, size: d.length, type: isVideo(n) ? 'video' : 'image' })),
+      ...JSON.parse(process.env.E2E_PREVIEW_MEDIA || '[]')];
+    await sleep(3500); // the agent's next sync reports the list
+    await cdp.send('Page.navigate', { url: `${SITE}/media` });
+    await until('media page', () => cdp.eval(`[...document.querySelectorAll('select')].some(s => /Select a Raspberry Pi/.test(s.innerText))`), 30000);
+    await cdp.eval(`(() => { const s = [...document.querySelectorAll('select')].find(x => /Select a Raspberry Pi/.test(x.innerText));
+      const o = [...s.options].find(x => x.value); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, o.value);
+      s.dispatchEvent(new Event('change', { bubbles: true })); return o.value; })()`);
+    const pStart = Date.now();
+    const want = reportedMedia.length;
+    const got = await until('previews over WebRTC', () => cdp.eval(`(() => {
+      const n = [...document.querySelectorAll('img')].filter(i => i.src.startsWith('blob:') && i.naturalWidth > 0).length;
+      if (n >= ${want}) return n;
+      return /could not be loaded|need the newer|have no preview/.test(document.body.innerText) ? 'FAIL: ' + document.body.innerText.slice(0, 1200) : 0; })()`), 240000, 1000);
+    if (typeof got === 'string') { agentStop = true; throw new Error(got); }
+    log(`Media page: ${got}/${want} pictures from the display over WebRTC in ${((Date.now() - pStart) / 1000).toFixed(1)} s (display address unreachable from the browser)`);
+    // the preview window shows the display's picture, not the helper-window error
+    const still = await cdp.eval(`(() => { const img = [...document.querySelectorAll('img')].find(i => i.src.startsWith('blob:')); img.closest('[title]').click();
+      return new Promise(r => setTimeout(() => r(document.body.innerText.includes('Small picture made by the display')), 500)); })()`);
+    if (!still) { agentStop = true; throw new Error('preview window did not show the display picture'); }
+    log('Preview window: shows the display\'s picture');
+  }
   agentStop = true;
-  if (outcome !== 'OK') throw new Error(outcome);
 
   if (EXTERNAL) {
     log(`PASS (external service): ${files.length} files confirmed by the display in ${seconds.toFixed(1)} s`);

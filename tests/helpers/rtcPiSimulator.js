@@ -86,10 +86,12 @@ const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
  *   corruptSha, wrongSize, processingFail, statusCount, refuseLanes
  * lanes > 1: announce lanes (display service 1.0.3) and accept striped files (frame i at i × per,
  * any order, duplicates ignored) on the main channel and on channels given to addLane().
+ * thumbs { name: Uint8Array }: announce previews (service 1.0.4) and answer thumb-get in 12 KiB
+ * base64 chunks like rtc-service/thumbs.go; other names → not-found.
  */
 export class PiSimulator {
   constructor(channel, { deviceId, sessionId, proofNonce, freeBytes = 10 * 1024 ** 3, window = 1024 * 1024, ackEvery = 256 * 1024,
-    maxFrame = MAX_FRAME, existing = [], behaviour = {}, lanes = 1 } = {}) {
+    maxFrame = MAX_FRAME, existing = [], behaviour = {}, lanes = 1, thumbs = null } = {}) {
     // contract §6.6: ack at least every window/2 bytes (otherwise a small window deadlocks)
     Object.assign(this, { channel, deviceId, sessionId, proofNonce, freeBytes, window, ackEvery: Math.min(ackEvery, Math.floor(window / 2)), maxFrame, behaviour });
     this.helloDone = false;
@@ -101,6 +103,8 @@ export class PiSimulator {
     this.maxUnacked = 0;
     this.maxFrameSeen = 0;
     this.lanes = lanes;
+    this.thumbs = thumbs;
+    this.thumbGets = [];
     this.laneFrames = [];  // DATA frames received per lane channel
     this.duplicates = 0;
     channel.addEventListener('message', (e) => this.receive(e.data));
@@ -144,12 +148,25 @@ export class PiSimulator {
         proof: this.behaviour.badProof ? 'A'.repeat(43) : this.proofNonce,
         maxFrame: this.maxFrame, maxFileBytes: MAX_FILE_BYTES, freeBytes: this.freeBytes, window: this.window,
         ...(this.lanes > 1 ? { lanes: this.lanes } : {}),
+        ...(this.thumbs ? { thumbs: true } : {}),
       });
     }
     if (m.t === 'ping') return this.send({ t: 'pong', n: m.n });
     if (m.t === 'lane-offer') {
       if (this.lanes < 2 || this.behaviour.refuseLanes) return this.send({ t: 'lane-refused', lane: m.lane });
       return this.send({ t: 'lane-answer', lane: m.lane, sdp: `v=0 simulated answer for lane ${m.lane}` });
+    }
+    if (m.t === 'thumb-get' && this.thumbs) {
+      this.thumbGets.push(m.name);
+      const jpg = Object.hasOwn(this.thumbs, m.name) ? this.thumbs[m.name] : null;
+      if (!jpg) return this.send({ t: 'thumb', id: m.id, ok: false, reason: 'not-found' });
+      const CH = 12 * 1024;
+      const n = Math.ceil(jpg.length / CH);
+      for (let i = 0; i < n; i += 1) {
+        const part = jpg.subarray(i * CH, (i + 1) * CH);
+        this.send({ t: 'thumb', id: m.id, i, n, size: jpg.length, mime: 'image/jpeg', data: Buffer.from(part).toString('base64') });
+      }
+      return undefined;
     }
     if (m.t === 'bye') return this.channel.close();
     return undefined;

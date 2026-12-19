@@ -18,10 +18,23 @@ import { getDevices } from '../data/store';
 import { getPiMedia, getPiStatus, deleteMedia } from '../api/piApi';
 import MediaCard from '../components/MediaCard';
 import { previewBridgeEligible, openBridgeWindow, closeBridgeWindow, loadPreviewsViaBridge, loadFileViaBridge, cachedLanPreview,
-  loadPreviewsDirect, fetchFromDisplay, directWorks, freezeDirect, freezeViaBridge } from '../api/lanBridge';
+  loadPreviewsDirect, loadPreviewsRemote, fetchFromDisplay, directWorks, freezeDirect, freezeViaBridge } from '../api/lanBridge';
+import { p2pAvailable, getThumbP2P, thumbsSupportedP2P } from '../api/p2pUpload';
+import { armRemoteUpload } from '../api/webrtcApi';
 import ConfirmModal from '../components/ConfirmModal';
 import { isCloudDevice, cloudSetImageDuration } from '../api/cloudApi';
 import StatusBadge from '../components/StatusBadge';
+
+// Display on another network: the same-Wi-Fi try can wait for its timeout, so the remote way starts
+// after this long when no same-Wi-Fi picture has arrived yet.
+const REMOTE_PREVIEW_DELAY_MS = 5000;
+const LAN_PERMISSION_NOTE = 'To show pictures automatically, allow this site to access devices on your local network when the browser asks (Chrome: the icon left of the address, Local network access → Allow). Or press Load previews.';
+
+function remotePreviewError(err) {
+  if (err?.reason === 'display-offline') return 'The display is offline, so its pictures cannot be shown now.';
+  if (err?.reason === 'cancelled') return '';
+  return 'Pictures could not be loaded from the display over the internet (its network may block direct connections). Press Refresh to try again, or open this page on the same Wi-Fi as the display.';
+}
 
 export default function Media() {
   const location = useLocation();
@@ -53,6 +66,10 @@ export default function Media() {
   const [previewError, setPreviewError] = useState('');
   const previewSeq = useRef(0);
   const previewBlobUrl = useRef('');
+  // Display reached over the internet (another network): previews came over the remote connection
+  const [remoteDeviceId, setRemoteDeviceId] = useState('');
+  const [remoteBusy, setRemoteBusy] = useState(false);
+  const [previewStill, setPreviewStill] = useState(false);
 
   // Seconds each image is shown on the selected display ({ file name: seconds }; others: default)
   const [durations, setDurations] = useState({});
@@ -163,20 +180,63 @@ export default function Media() {
 
   const previewable = Boolean(selectedDevice && previewBridgeEligible(selectedDevice));
   const missingPreviews = previewable && mediaList.some(m => !cachedLanPreview(selectedDevice, m));
-  const canLoadPreviews = missingPreviews && mediaList.length > 0;
+  const reachedRemotely = Boolean(selectedDevice && remoteDeviceId === selectedDevice.id);
+  const canLoadPreviews = missingPreviews && mediaList.length > 0 && !reachedRemotely && !remoteBusy;
 
-  // Pictures on the cards by themselves: straight from the display when the browser allows it.
+  // Wake the display's remote-upload service as soon as the page opens (it answers connection
+  // requests only while woken; takes up to one cloud sync, about a minute).
   useEffect(() => {
-    if (!selectedDevice || !previewBridgeEligible(selectedDevice) || !mediaList.length) return undefined;
+    if (selectedDevice && p2pAvailable(selectedDevice)) armRemoteUpload([selectedDevice.piDeviceId]);
+  }, [selectedDevice]);
+
+  // Pictures on the cards by themselves: straight from the display when the browser allows it
+  // (same Wi-Fi), otherwise over the internet through the remote (WebRTC) connection uploads use.
+  useEffect(() => {
+    if (!selectedDevice || !mediaList.length) return undefined;
+    const device = selectedDevice;
+    const lanOk = previewBridgeEligible(device);
+    const remoteOk = p2pAvailable(device);
+    if (!lanOk && !remoteOk) return undefined;
     let cancelled = false;
-    loadPreviewsDirect(selectedDevice, mediaList, {
-      onPreview: () => { if (!cancelled) setPreviewVersion(v => v + 1); },
-      isCancelled: () => cancelled,
-    }).then((r) => {
-      if (cancelled || !r.blocked) return;
-      setPreviewNote('To show pictures automatically, allow this site to access devices on your local network when the browser asks (Chrome: the icon left of the address, Local network access → Allow). Or press Load previews.');
-    });
-    return () => { cancelled = true; };
+    let remoteStarted = false;
+    let directLoaded = 0;
+    let timer = null;
+    const onPreview = () => { if (!cancelled) setPreviewVersion(v => v + 1); };
+    const startRemote = () => {
+      if (remoteStarted || cancelled || !remoteOk) return;
+      remoteStarted = true;
+      setRemoteBusy(true);
+      setPreviewNote('Loading pictures from the display over the internet… (the first time can take up to a minute)');
+      loadPreviewsRemote(device, mediaList, {
+        getThumb: (name) => getThumbP2P(device, name),
+        supported: () => thumbsSupportedP2P(device),
+        onPreview,
+        isCancelled: () => cancelled,
+      }).then((r) => {
+        if (cancelled) return;
+        setRemoteBusy(false);
+        if (r.loaded) setRemoteDeviceId(device.id);
+        if (r.unsupported) setPreviewNote('Pictures from another network need the newer display software (remote-upload service 1.0.4). On the same Wi-Fi as the display they show as before.');
+        else if (r.error) setPreviewNote(remotePreviewError(r.error));
+        else if (r.failed) setPreviewNote(`${r.failed} file(s) have no preview.`);
+        else setPreviewNote('');
+      });
+    };
+    if (!lanOk) {
+      startRemote();
+    } else {
+      loadPreviewsDirect(device, mediaList, {
+        onPreview: () => { directLoaded += 1; onPreview(); },
+        isCancelled: () => cancelled,
+      }).then((r) => {
+        if (cancelled) return;
+        if (!r.blocked) { clearTimeout(timer); return; }
+        if (remoteOk) startRemote();
+        else setPreviewNote(LAN_PERMISSION_NOTE);
+      });
+      if (remoteOk) timer = setTimeout(() => { if (!directLoaded) startRemote(); }, REMOTE_PREVIEW_DELAY_MS);
+    }
+    return () => { cancelled = true; clearTimeout(timer); setRemoteBusy(false); };
   }, [selectedDevice, mediaList]);
 
   // What the display is frozen on (quietly, only when the browser may reach it directly).
@@ -217,6 +277,7 @@ export default function Media() {
     setPreviewMedia(null);
     setPreviewLoading(false);
     setPreviewError('');
+    setPreviewStill(false);
   }
 
   // Called from the card's click: may open the helper window, so no await before that.
@@ -229,6 +290,15 @@ export default function Media() {
     const isImage = /\.(jpg|jpeg|png|gif|webp)$/i.test(media.filename || media.name || '');
     // A direct link to the Pi (http page) already is the full file.
     const direct = url && !url.startsWith('blob:');
+    setPreviewStill(false);
+    // Display on another network: show the display's picture (full files open on the same Wi-Fi only)
+    if (!direct && device && remoteDeviceId === device.id && !directWorks(device)) {
+      const still = cachedLanPreview(device, media);
+      setPreviewUrl(still || '');
+      setPreviewStill(Boolean(still));
+      setPreviewLoading(false);
+      return;
+    }
     if (direct || !device || !previewBridgeEligible(device)) {
       setPreviewUrl(url || '');
       setPreviewLoading(false);
@@ -635,13 +705,18 @@ export default function Media() {
                 {previewError || 'Loading from the display over the Wi-Fi… keep the small N-Signage window open.'}
               </div>
             )}
+            {previewStill && (
+              <div style={{ color: 'var(--text-muted)', fontSize: 'var(--text-sm)', textAlign: 'center' }}>
+                Small picture made by the display. The full {/\.(jpg|jpeg|png|gif|webp|bmp)$/i.test(previewMedia.filename || previewMedia.name) ? 'image' : 'video'} opens here on the same Wi-Fi as the display.
+              </div>
+            )}
             {!previewUrl ? (
               previewLoading || previewError ? null : (
                 <div style={{ padding: 'var(--space-6)', color: 'var(--text-muted)', fontSize: 'var(--text-sm)', textAlign: 'center' }}>
                   Preview needs this phone or computer on the same Wi-Fi as the display.
                 </div>
               )
-            ) : /\.(jpg|jpeg|png|gif|webp)$/i.test(previewMedia.filename || previewMedia.name) ? (
+            ) : previewStill || /\.(jpg|jpeg|png|gif|webp)$/i.test(previewMedia.filename || previewMedia.name) ? (
               <img
                 src={previewUrl}
                 alt="Full Preview"

@@ -442,6 +442,26 @@ connection 34–71 KB/s, six connections ~490 KB/s (12 MB in 25 s instead of 2 m
 - When a lane closes, the browser sends that lane's frames of the current file again on the other
   channels. Lanes open in the background: a file starts on the main channel at once.
 
+### 6.6b Media-page previews (service 1.0.4)
+
+A display on another network cannot be reached at its LAN address, so the Media page asks for the
+same small JPEG the Pi makes for same-Wi-Fi previews (`lan_upload.py` `GET /lan-thumb/<name>`:
+480 px, first frame of a video, cached in `data/thumbs`) over the verified main channel.
+
+- The Pi's HELLO carries `"thumbs": true`. A browser MUST NOT send `thumb-get` to a Pi without it
+  (service ≤ 1.0.3 silently ignores unknown connection messages).
+- Browser → Pi, connection level (xfer 0): `{t:"thumb-get", id, name}`. `id` is a positive integer
+  chosen by the browser (unique per connection); `name` a plain media file name.
+- Pi → browser: `{t:"thumb", id, i, n, size, mime:"image/jpeg", data}` for `i = 0 … n-1` in order;
+  `data` is base64 of at most 12 KiB of the JPEG, `size` its total length (≤ 1 MiB). Or one
+  `{t:"thumb", id, ok:false, reason}` with `not-found | unavailable | busy | too-large`.
+- The Pi fetches only `<apiURL>/lan-thumb/<url-escaped name>` on loopback, refuses names with `/`,
+  `\`, a leading `.` or control characters without calling it, makes at most 2 at a time and
+  queues at most 64 per connection (`busy` above that). Chunks wait while the channel holds more
+  than 1 MiB, so an upload's acks are never crowded out. A request resets the idle timer.
+- The browser checks order, size and mime, and keeps the picture only in memory (blob: URL). The
+  website never sees it. Previews open no lanes; lanes start with the first file.
+
 ### 6.7 Reason codes
 
 - **Fatal, connection level** (send `error {fatal:true}`, then close): `bad-frame`,

@@ -227,7 +227,6 @@ export function createP2PUploader(deps = {}) {
       pc.addEventListener('connectionstatechange', () => {
         if (['failed', 'closed'].includes(pc.connectionState)) closeConn(conn, { report: 'failed', reason: 'connection-lost' });
       });
-      startLanes(conn);
       return conn;
     } catch (err) {
       const reason = err?.reason || 'nat-traversal-failed';
@@ -249,6 +248,8 @@ export function createP2PUploader(deps = {}) {
    * channel at once and lanes join as they open. A lane that fails is simply not used.
    */
   function startLanes(conn) {
+    if (conn.lanesStarted) return;
+    conn.lanesStarted = true;
     const want = Math.min(conn.ch.laneCapacity(), d.maxLanes);
     conn.lanePcs = [];
     for (let n = 1; n < want; n += 1) openLane(conn, n).catch(() => {});
@@ -305,6 +306,7 @@ export function createP2PUploader(deps = {}) {
 
   function scheduleIdleClose(conn) {
     clearTimeout(conn.idleTimer);
+    if (conn.busy > 0) return; // a file or a preview is still on its way: the last one to end schedules it
     conn.idleTimer = setTimeout(() => closeConn(conn), d.timeouts.idle);
     conn.idleTimer?.unref?.(); // Node (tests) only
   }
@@ -318,6 +320,8 @@ export function createP2PUploader(deps = {}) {
     const emit = (u) => onUpdate?.(u);
     let started = false;
     let conn = null;
+    let busyConn = null;
+    const release = () => { if (busyConn) { busyConn.busy -= 1; busyConn = null; } };
     try {
       emit({ phase: 'checking' });
       if (!p2pAvailableWith(d, device)) throw new P2PError(p2pUnavailableReasonWith(d, device));
@@ -334,6 +338,9 @@ export function createP2PUploader(deps = {}) {
         closeConn(conn);
         conn = await getConnection(device, { signal });
       }
+      conn.busy = (conn.busy || 0) + 1;
+      busyConn = conn;
+      startLanes(conn);
       emit({ phase: 'uploading', loaded: 0, total: file.size });
       started = true;
       const r = await conn.ch.sendFile(file, {
@@ -343,6 +350,7 @@ export function createP2PUploader(deps = {}) {
       });
       conn.files += 1;
       conn.bytes += file.size;
+      release();
       scheduleIdleClose(conn);
       const transfer = { verified: true, savedAs: r.savedAs, state: 'completed', method: 'p2p' };
       emit({ phase: 'completed', transfer });
@@ -350,6 +358,7 @@ export function createP2PUploader(deps = {}) {
     } catch (err) {
       const reason = err?.reason || 'protocol';
       const sent = Boolean(err?.started);
+      release();
       if (conn) {
         if (CONNECTION_LEVEL.has(reason) || conn.ch?.closed) closeConn(conn, { report: 'failed', reason });
         else scheduleIdleClose(conn);
@@ -366,13 +375,43 @@ export function createP2PUploader(deps = {}) {
     }
   }
 
+  /**
+   * The display's small JPEG preview of media file `name` (Media page, display on another network),
+   * over the same verified connection uploads use (reused, opened if needed). No lanes are opened
+   * for previews.
+   * @returns {Promise<Blob>}  rejects with P2PError / RtcTransferError (reason: thumbs-unsupported,
+   *   not-found, … or a connection reason with its P2P_TEXT)
+   */
+  async function getThumbP2P(device, name, { signal } = {}) {
+    if (!p2pAvailableWith(d, device)) throw new P2PError(p2pUnavailableReasonWith(d, device));
+    const conn = await getConnection(device, { signal });
+    conn.busy = (conn.busy || 0) + 1;
+    try {
+      return await conn.ch.getThumb(name);
+    } catch (err) {
+      if (CONNECTION_LEVEL.has(err?.reason) || conn.ch.closed) closeConn(conn, { report: 'failed', reason: err?.reason || 'closed' });
+      throw err;
+    } finally {
+      conn.busy -= 1;
+      if (!conn.closed) scheduleIdleClose(conn);
+    }
+  }
+
+  /** Does the display behind an OPEN connection send previews? (null = no connection yet) */
+  async function thumbsSupported(device, { signal } = {}) {
+    if (!p2pAvailableWith(d, device)) throw new P2PError(p2pUnavailableReasonWith(d, device));
+    const conn = await getConnection(device, { signal });
+    if (conn.busy === 0 || conn.busy === undefined) scheduleIdleClose(conn);
+    return conn.ch.supportsThumbs();
+  }
+
   /** Close every connection (end of a deployment, page left). */
   function closeAll() {
     for (const p of [...pool.values()]) p.then((c) => closeConn(c)).catch(() => {});
     pool.clear();
   }
 
-  return { sendFileP2P, closeAll, openConnections: () => pool.size };
+  return { sendFileP2P, getThumbP2P, thumbsSupported, closeAll, openConnections: () => pool.size };
 }
 
 /** Can this display receive remote uploads right now (website flag on + display's WebRTC service ready)? */
