@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"hash"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -59,6 +60,12 @@ type transfer struct {
 	cancel    context.CancelFunc
 	started   time.Time
 	discarded sync.Once
+	// striped (lanes): DATA frame seq is the frame index, placed at seq × per; any order, any lane
+	striped  bool
+	per      int64
+	got      []bool
+	complete bool
+	smu      sync.Mutex // striped receive state (frames arrive from several goroutines)
 }
 
 type peer struct {
@@ -80,6 +87,7 @@ type peer struct {
 	cur      *transfer
 	dead     map[uint32]bool // transfers ended early: their in-flight DATA frames are ignored
 	timers   map[string]*time.Timer
+	lanes    map[int]*lane
 }
 
 // stunOnly keeps stun:/stuns: URLs from the offer; TURN is never configured (contract §6.1).
@@ -132,18 +140,15 @@ func keepPublicCandidates(sdp string) string {
 	return strings.Join(out, "\r\n")
 }
 
+// browsers hide their LAN address behind *.local names: resolve them (same-LAN fallback)
+var mdnsMode = ice.MulticastDNSModeQueryOnly
+
 func (s *service) newPeer(o offer) (*peer, string, error) {
-	se := webrtc.SettingEngine{}
-	// browsers hide their LAN address behind *.local names: resolve them (same-LAN fallback)
-	se.SetICEMulticastDNSMode(ice.MulticastDNSModeQueryOnly)
-	se.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4, webrtc.NetworkTypeUDP6})
-	se.SetSCTPMaxReceiveBufferSize(4 * 1024 * 1024) // throughput over long-RTT internet paths
-	api := webrtc.NewAPI(webrtc.WithSettingEngine(se))
-	pc, err := api.NewPeerConnection(webrtc.Configuration{ICEServers: stunOnly(o.ICEServers)})
+	pc, err := newPion(o.ICEServers, 4*1024*1024) // throughput over long-RTT internet paths
 	if err != nil {
 		return nil, "", err
 	}
-	p := &peer{s: s, o: o, id: short(o.SessionID), pc: pc, maxFrame: maxFrame, dead: map[uint32]bool{}, timers: map[string]*time.Timer{}}
+	p := &peer{s: s, o: o, id: short(o.SessionID), pc: pc, maxFrame: maxFrame, dead: map[uint32]bool{}, timers: map[string]*time.Timer{}, lanes: map[int]*lane{}}
 	pc.OnConnectionStateChange(func(st webrtc.PeerConnectionState) {
 		switch st {
 		case webrtc.PeerConnectionStateConnected:
@@ -163,35 +168,10 @@ func (s *service) newPeer(o offer) (*peer, string, error) {
 		}
 	})
 	pc.OnDataChannel(p.onDataChannel)
-	offerSDP := o.OfferSDP
-	if srflxOnly {
-		offerSDP = keepPublicCandidates(offerSDP)
-	}
-	if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: offerSDP}); err != nil {
-		pc.Close()
-		return nil, "", fmt.Errorf("offer: %w", err)
-	}
-	ans, err := pc.CreateAnswer(nil)
+	sdp, err := answerOffer(pc, o.OfferSDP)
 	if err != nil {
 		pc.Close()
-		return nil, "", err
-	}
-	gathered := webrtc.GatheringCompletePromise(pc)
-	if err := pc.SetLocalDescription(ans); err != nil {
-		pc.Close()
-		return nil, "", err
-	}
-	select { // vanilla ICE: every candidate (incl. the STUN-discovered public one) goes into the answer
-	case <-gathered:
-	case <-time.After(gatherTimeout):
-	}
-	sdp := sanitizeAnswer(pc.LocalDescription().SDP)
-	if srflxOnly {
-		sdp = keepPublicCandidates(sdp)
-	}
-	if err := validateSDP(sdp, "answer"); err != nil {
-		pc.Close()
-		return nil, "", fmt.Errorf("own answer invalid: %w", err)
+		return nil, "", fmt.Errorf("offer: %w", err)
 	}
 	s.mu.Lock()
 	s.peers[o.SessionID] = p
@@ -376,6 +356,7 @@ func (p *peer) onHello(m map[string]any) {
 		"t": "hello", "proto": protocolV, "service": serviceName, "version": version,
 		"deviceId": p.s.deviceID, "sessionId": p.o.SessionID, "proof": p.o.ProofNonce,
 		"maxFrame": frame, "maxFileBytes": p.fileLimit(), "freeBytes": free, "window": defaultWindow,
+		"lanes": maxLanes,
 	})
 	p.touch()
 	logf("session %s: browser verified the session (hello)", p.id)
@@ -394,6 +375,8 @@ func (p *peer) onConnCtrl(m map[string]any) {
 	case "ping":
 		n, _ := m["n"]
 		p.sendCtrl(0, map[string]any{"t": "pong", "n": n})
+	case "lane-offer":
+		go p.onLaneOffer(m)
 	case "bye":
 		p.close("bye", false)
 	case "error":
@@ -492,6 +475,13 @@ func (p *peer) onFileStart(xfer uint32, m map[string]any) {
 		return
 	}
 	tr := &transfer{xfer: xfer, name: name, mime: mime, sha: sum, size: size, file: f, path: f.Name(), h: sha256.New(), started: time.Now()}
+	if striped, _ := m["striped"].(bool); striped {
+		p.mu.Lock()
+		tr.per = int64(p.maxFrame - dataOverhead)
+		p.mu.Unlock()
+		tr.striped = true
+		tr.got = make([]bool, (size+tr.per-1)/tr.per)
+	}
 	p.mu.Lock()
 	p.cur = tr
 	p.mu.Unlock()
@@ -554,6 +544,10 @@ func (p *peer) onData(f frame) {
 	if dead {
 		return // in flight when the transfer ended
 	}
+	if tr != nil && tr.xfer == f.xfer && tr.striped {
+		p.onStripedData(f, true)
+		return
+	}
 	if tr == nil || tr.xfer != f.xfer || tr.finishing {
 		p.fatal("protocol", "DATA for no active transfer")
 		return
@@ -587,12 +581,88 @@ func (p *peer) onData(f frame) {
 	}
 }
 
+// onStripedData stores one frame of a striped file (main channel or a lane).
+func (p *peer) onStripedData(f frame, main bool) {
+	p.mu.Lock()
+	tr, dead := p.cur, p.dead[f.xfer]
+	p.mu.Unlock()
+	if dead {
+		return
+	}
+	if tr == nil || tr.xfer != f.xfer || !tr.striped {
+		if main {
+			p.fatal("protocol", "DATA for no active transfer")
+		}
+		return // a lane frame for a transfer that just ended
+	}
+	tr.smu.Lock()
+	if tr.complete {
+		tr.smu.Unlock()
+		return
+	}
+	idx := int64(f.seq)
+	if idx >= int64(len(tr.got)) {
+		tr.smu.Unlock()
+		p.fail(tr, "size-mismatch", "")
+		return
+	}
+	want := tr.per
+	if idx == int64(len(tr.got))-1 {
+		want = tr.size - idx*tr.per
+	}
+	if int64(len(f.data)) != want {
+		tr.smu.Unlock()
+		p.fail(tr, "bad-sequence", "")
+		return
+	}
+	if tr.got[idx] {
+		tr.smu.Unlock()
+		return // resent after a lane closed: already stored
+	}
+	if _, err := tr.file.WriteAt(f.data, idx*tr.per); err != nil {
+		tr.smu.Unlock()
+		if errors.Is(err, syscall.ENOSPC) {
+			p.fail(tr, "insufficient-storage", "")
+		} else {
+			p.fail(tr, "processing-failed", "The display could not write the file.")
+		}
+		return
+	}
+	tr.got[idx] = true
+	tr.received += want
+	ack := tr.received-tr.acked >= int64(min(defaultWindow/2, ackMax)) || tr.received == tr.size
+	if ack {
+		tr.acked = tr.received
+	}
+	received := tr.received
+	done := received == tr.size
+	tr.complete = done
+	tr.smu.Unlock()
+	p.touch()
+	if ack {
+		p.sendCtrl(tr.xfer, map[string]any{"t": "ack", "received": received})
+	}
+	if done {
+		p.finishFile(tr)
+	}
+}
+
 func (p *peer) finishFile(tr *transfer) {
 	if tr.received != tr.size {
 		p.fail(tr, "size-mismatch", "")
 		return
 	}
 	p.sendCtrl(tr.xfer, map[string]any{"t": "status", "phase": "verifying"})
+	if tr.striped { // frames arrived out of order: hash the stored file
+		if _, err := tr.file.Seek(0, io.SeekStart); err != nil {
+			p.fail(tr, "processing-failed", "The display could not read the file back.")
+			return
+		}
+		if _, err := io.Copy(tr.h, tr.file); err != nil {
+			p.fail(tr, "processing-failed", "The display could not read the file back.")
+			return
+		}
+	}
 	got := hex.EncodeToString(tr.h.Sum(nil))
 	if got != tr.sha {
 		p.fail(tr, "checksum-mismatch", "")
@@ -691,6 +761,7 @@ func (p *peer) close(reason string, _ bool) {
 			discard(tr)
 		}
 	}
+	p.closeLanes()
 	if dc != nil {
 		_ = dc.Close()
 	}

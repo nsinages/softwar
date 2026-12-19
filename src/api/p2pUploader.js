@@ -18,7 +18,7 @@
 // tests run it unchanged against an RTCPeerConnection mock and the local Pi simulator. The app
 // wiring (website signaling, device config, checksum cache) is in ./p2pUpload.js.
 import { RtcUploadChannel, RtcTransferError } from '../../shared/rtcTransport.js';
-import { RTC_CHANNEL_LABEL, MAX_FILE_BYTES } from '../../shared/rtcFrames.js';
+import { RTC_CHANNEL_LABEL, RTC_LANE_LABEL, MAX_LANES, MAX_FILE_BYTES } from '../../shared/rtcFrames.js';
 import { mediaTypeOf, safeMediaName } from '../../shared/mediaTypes.js';
 
 export const GATHER_TIMEOUT_MS = 5000;
@@ -169,6 +169,7 @@ export function createP2PUploader(deps = {}) {
     timeouts: { gather: GATHER_TIMEOUT_MS, connect: CONNECT_TIMEOUT_MS, idle: IDLE_CLOSE_MS, ...(deps.timeouts || {}) },
     channelTimeouts: deps.channelTimeouts,
     answerWaitS: deps.answerWaitS ?? ANSWER_WAIT_S,
+    maxLanes: deps.maxLanes ?? MAX_LANES,
   };
   const pool = new Map();   // piDeviceId → Promise<Conn>
 
@@ -178,6 +179,7 @@ export function createP2PUploader(deps = {}) {
     clearTimeout(conn.idleTimer);
     if (pool.get(conn.deviceId) === conn.promise) pool.delete(conn.deviceId);
     try { conn.ch?.close('done'); } catch { /* ignore */ }
+    for (const lanePc of conn.lanePcs || []) { try { lanePc.close(); } catch { /* ignore */ } }
     try { conn.pc.close(); } catch { /* ignore */ }
     if (conn.session) {
       d.reportRtcSession(conn.session.id, report === 'completed' && conn.connected
@@ -225,6 +227,7 @@ export function createP2PUploader(deps = {}) {
       pc.addEventListener('connectionstatechange', () => {
         if (['failed', 'closed'].includes(pc.connectionState)) closeConn(conn, { report: 'failed', reason: 'connection-lost' });
       });
+      startLanes(conn);
       return conn;
     } catch (err) {
       const reason = err?.reason || 'nat-traversal-failed';
@@ -236,6 +239,39 @@ export function createP2PUploader(deps = {}) {
         else d.reportRtcSession(conn.session.id, { state: 'failed', reason: reason.slice(0, 40) });
       }
       throw err instanceof P2PError || err instanceof RtcTransferError ? err : new P2PError(reason, P2P_TEXT[reason] ? undefined : err?.message);
+    }
+  }
+
+  /**
+   * Extra connections ("lanes") to the same display, negotiated over the verified main channel (no
+   * website request). One connection slows down hard on every packet a mobile network loses;
+   * several share the link far better. Opened in the background: a file starts on the main
+   * channel at once and lanes join as they open. A lane that fails is simply not used.
+   */
+  function startLanes(conn) {
+    const want = Math.min(conn.ch.laneCapacity(), d.maxLanes);
+    conn.lanePcs = [];
+    for (let n = 1; n < want; n += 1) openLane(conn, n).catch(() => {});
+  }
+
+  async function openLane(conn, n) {
+    const cfg = d.getP2PConfig();
+    const pc = new d.RTCPeerConnection({ iceServers: cfg.iceServers, iceTransportPolicy: 'all', bundlePolicy: 'max-bundle' });
+    conn.lanePcs.push(pc);
+    try {
+      const dc = pc.createDataChannel(RTC_LANE_LABEL, { ordered: true });
+      dc.binaryType = 'arraybuffer';
+      await pc.setLocalDescription(await pc.createOffer());
+      await waitEvent(pc, 'icegatheringstatechange', () => pc.iceGatheringState === 'complete', d.timeouts.gather, 'gather-timeout')
+        .catch((e) => { if (e.reason !== 'gather-timeout') throw e; });
+      if (conn.closed) throw new P2PError('closed');
+      const answer = await conn.ch.requestLane(n, pc.localDescription?.sdp || '');
+      await pc.setRemoteDescription({ type: 'answer', sdp: answer });
+      await waitOpen(pc, dc, d.timeouts.connect);
+      if (conn.closed || !conn.ch.addLane(dc)) throw new P2PError('closed');
+    } catch (err) {
+      try { pc.close(); } catch { /* ignore */ }
+      throw err;
     }
   }
 

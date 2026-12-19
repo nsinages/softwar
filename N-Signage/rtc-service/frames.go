@@ -27,7 +27,7 @@ const (
 	dataOverhead = headerLen + seqLen
 	maxFrame     = 65536 // incl. header; Safari's SCTP limit
 	minFrame     = 16384
-	maxCtrlJSON  = 4096
+	maxCtrlJSON  = 20480 // a lane offer/answer carries an SDP (≤ 16 KiB) + JSON escaping
 )
 
 // protoErr is a protocol violation with a contract reason code (§6.7).

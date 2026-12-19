@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import {
   encodeCtrl, encodeData, decodeFrame, FrameError, MAX_FRAME, BUFFER_HIGH, HEADER_BYTES, DATA_OVERHEAD, proofInput,
-  negotiateFrame, dataBytesPerFrame, MAX_FILE_BYTES, RTC_CHANNEL_LABEL,
+  negotiateFrame, dataBytesPerFrame, MAX_FILE_BYTES, RTC_CHANNEL_LABEL, RTC_LANE_LABEL,
 } from '../shared/rtcFrames.js';
 import { RtcUploadChannel, RtcTransferError } from '../shared/rtcTransport.js';
 import { createP2PUploader, P2P_TEXT, UNSUPPORTED_TEXT } from '../src/api/p2pUploader.js';
@@ -69,7 +69,7 @@ test('framing: malformed frames are rejected with a reason', () => {
   bad(encodeCtrl({ t: 'x' }).subarray(0, 6), 'bad-frame');
   bad('text', 'protocol');
   assert.throws(() => encodeData(1, 0, new Uint8Array(MAX_FRAME)), FrameError);
-  assert.throws(() => encodeCtrl({ t: 'x', pad: 'a'.repeat(5000) }), FrameError);
+  assert.throws(() => encodeCtrl({ t: 'x', pad: 'a'.repeat(21000) }), FrameError);
 });
 
 // ---- 14. peer identity ------------------------------------------------------------------
@@ -195,6 +195,66 @@ test('dead link: when nothing leaves the browser any more, missed pongs still en
   await assert.rejects(send(c.ch, jpeg(600_000)), (e) => e.reason === 'connection-lost' && e.started === true);
 });
 
+// ---- lanes: several connections for one file (display service 1.0.3) ------------------------
+
+async function withLanes(c, count, link = {}) {
+  const lanes = [];
+  for (let i = 0; i < count; i += 1) {
+    const [browserEnd, piEnd] = channelPair(link);
+    c.simulator.addLane(piEnd);
+    assert.equal(c.ch.addLane(browserEnd), true);
+    lanes.push(browserEnd);
+  }
+  return lanes;
+}
+
+test('lanes: a striped file over 4 independent slow links arrives intact and much faster than over one', async () => {
+  const link = { bytesPerMs: 200 };
+  const one = await ready({ sim: { window: 4 * 1024 * 1024 }, link });
+  let t = Date.now();
+  assert.equal((await send(one.ch, jpeg(600_000))).ok, true);
+  const single = Date.now() - t;
+
+  const c = await ready({ sim: { window: 4 * 1024 * 1024, lanes: 6 }, link });
+  assert.equal(c.ch.laneCapacity(), 6);
+  await withLanes(c, 3, link);
+  const blob = jpeg(600_000);
+  t = Date.now();
+  const r = await send(c.ch, blob);
+  const striped = Date.now() - t;
+  assert.equal(r.ok, true);
+  assert.equal(c.simulator.saved[0].sha256, sha(Buffer.from(await blob.arrayBuffer())));
+  assert.ok(c.simulator.laneFrames.every((n) => n > 0), `every lane carried frames: ${c.simulator.laneFrames}`);
+  assert.ok(striped < single * 0.6, `striped ${striped} ms vs one connection ${single} ms`);
+  // several files in a row over the same lanes, including tiny ones
+  for (const n of [12, 65526, 65527, 300_001]) assert.equal((await send(c.ch, jpeg(n), { name: `f${n}.jpg` })).ok, true);
+  assert.equal(c.simulator.saved.length, 5);
+});
+
+test('lanes: a lane closing mid-file costs nothing: its frames are sent again on the others', async () => {
+  const c = await ready({ sim: { window: 4 * 1024 * 1024, lanes: 6 }, link: { bytesPerMs: 400 } });
+  const lanes = await withLanes(c, 2, { bytesPerMs: 400 });
+  const blob = jpeg(900_000);
+  const r = await send(c.ch, blob, { onProgress: (a) => { if (a > 0 && lanes[0].readyState === 'open') lanes[0].close(); } });
+  assert.equal(r.ok, true);
+  assert.equal(c.simulator.saved[0].sha256, sha(Buffer.from(await blob.arrayBuffer())));
+  assert.equal(c.ch.openLanes(), 1);
+});
+
+test('lanes: offers are answered over the main channel; refusals and older displays mean one connection', async () => {
+  const c = await ready({ sim: { lanes: 6 } });
+  assert.match(await c.ch.requestLane(1, 'v=0 offer'), /simulated answer for lane 1/);
+  const refused = await ready({ sim: { lanes: 6, behaviour: { refuseLanes: true } } });
+  await assert.rejects(refused.ch.requestLane(1, 'v=0 offer'), { reason: 'lane-refused' });
+  const old = await ready();
+  assert.equal(old.ch.laneCapacity(), 1, 'a display without "lanes" in its hello gets plain sequential files');
+  const starts = [];
+  old.browser.addEventListener('message', () => {});
+  old.pi.addEventListener('message', (e) => { const f = decodeFrame(e.data); if (f.type === 'ctrl' && f.msg.t === 'file-start') starts.push(f.msg); });
+  assert.equal((await send(old.ch, jpeg(1000))).ok, true);
+  assert.equal(starts[0].striped, undefined);
+});
+
 test('a lost connection mid-transfer fails the file (no silent retry) and later sends fail fast', async () => {
   const c = await ready({ sim: { behaviour: { closeAfterBytes: 100_000 } } });
   await assert.rejects(send(c.ch, jpeg(500_000)), (e) => e.reason === 'connection-lost' && e.started === true);
@@ -242,6 +302,22 @@ test('remote upload end to end: STUN-only peer, ordered channel, authenticated a
   await new Promise((res) => setTimeout(res, 10));
   assert.ok(w.reports.some((x) => x.state === 'completed' && x.filesSaved === 2));
   assert.equal(w.peers[0].connectionState, 'closed');
+});
+
+test('uploader opens lanes to a display that offers them, uses them, and closes them with the session', async () => {
+  const w = fakeWorld({ [DEV]: { simOpts: { lanes: 6, window: 4 * 1024 * 1024 } } });
+  const up = createP2PUploader(w.deps);
+  assert.equal((await up.sendFileP2P(piDevice(DEV), new File([await jpeg(1000).arrayBuffer()], 'first.jpg'))).ok, true);
+  await new Promise((res) => setTimeout(res, 100)); // lanes open in the background
+  assert.equal(w.peers.length, 6, 'main connection + 5 lanes');
+  assert.ok(w.peers.slice(1).every((pc) => pc.label === RTC_LANE_LABEL && pc.connectionState === 'connected'));
+  const blob = jpeg(2 * 1024 * 1024);
+  assert.equal((await up.sendFileP2P(piDevice(DEV), new File([await blob.arrayBuffer()], 'big.jpg'))).ok, true);
+  assert.ok(w.sims[0].laneFrames.filter((n) => n > 0).length >= 3, `lanes used: ${w.sims[0].laneFrames}`);
+  assert.equal(w.sims[0].saved[1].sha256, sha(Buffer.from(await blob.arrayBuffer())));
+  up.closeAll();
+  await new Promise((res) => setTimeout(res, 10));
+  assert.ok(w.peers.every((pc) => pc.connectionState === 'closed'));
 });
 
 test('17/18. legacy display or feature off: clear message, no connection attempted', async () => {

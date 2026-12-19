@@ -34,7 +34,7 @@ import (
 )
 
 const (
-	version       = "1.0.2"
+	version       = "1.0.3"
 	protocolV     = 1
 	serviceName   = "n-signage-rtc"
 	channelLabel  = "ns-upload-1"
