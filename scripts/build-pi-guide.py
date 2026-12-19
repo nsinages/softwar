@@ -25,8 +25,8 @@ RTC_PKG = sys.argv[7]     # the REV5 remote-upload package (tar.gz)
 RTC_SRC = sys.argv[8]     # repo N-Signage/rtc-service (unit + installer, printed for reference)
 PKG_NAME = os.path.basename(RTC_PKG)
 PKG_SHA = hashlib.sha256(open(RTC_PKG, "rb").read()).hexdigest()
-REV, DATE = "REV7", "19 Dec 2026"
-FILES = "REV7-files"   # folder next to the PDF
+REV, DATE = "REV9", "19 Dec 2026"
+FILES = "REV9-files"   # folder next to the PDF
 
 F = "C:/Windows/Fonts/"
 pdfmetrics.registerFont(TTFont("Body", F + "arial.ttf"))
@@ -144,23 +144,58 @@ def table(rows, widths, header=True, mono_first=False):
 # ------------------------------------------------------------------ cover
 story.append(Paragraph("N-SIGNAGE", ParagraphStyle("t0", parent=h1, fontSize=24, leading=28, spaceBefore=0)))
 story.append(Paragraph("EMPLOYEE COPY-PASTE DEPLOYMENT GUIDE", ParagraphStyle("t1", parent=h1, fontSize=15, textColor=INK)))
-P("V2 + V3 + Same-Wi-Fi Upload + Boot Screen + Upload From Any Network + YouTube Videos + <b>Freeze</b> &nbsp;•&nbsp; <b>REVISION 7</b> &nbsp;•&nbsp; 19 DEC 2026 &nbsp;•&nbsp; replaces REV6", small)
+P("V2 + V3 + Same-Wi-Fi Upload + Boot Screen + Upload From Any Network + YouTube Videos + Freeze + Video Upload From Any Network + <b>Faster Upload (6 Connections)</b> &nbsp;•&nbsp; <b>REVISION 9</b> &nbsp;•&nbsp; 19 DEC 2026 &nbsp;•&nbsp; replaces REV8", small)
 story.append(Spacer(1, 6))
 P("<b>Tested end to end</b> on a Raspberry Pi 3B+ running Raspberry Pi OS (Debian 13 trixie, 64-bit) with the desktop "
   "(labwc) logged in automatically as the first user (uid 1000). Every command and file below is the exact one running "
   "on that reference Pi (display <font name='Mono'>205b0538eeec019d</font>), which received an image from a phone on a "
   "different network and downloaded and played a full YouTube video on 18 Dec 2026, and was frozen on one image and on "
-  "one video from the website on 19 Dec 2026.")
-P("<b>Pi already on REV6?</b> Only section 11 “From REV6” is needed: copy one folder to the Pi and run one command "
-  "(about 1 minute). <b>Pi on REV5?</b> Section 11 “From REV5”, then “From REV6”. <b>Pi on REV4?</b> “From REV4”, "
+  "one video from the website on 19 Dec 2026. On 19 Dec 2026 it also received <b>videos</b> over hole punching: 12 MB to 400 MB, and a phone video in HEVC that the Pi converted by itself, each checked byte for byte (SHA-256). Later on 19 Dec 2026 it ran remote-upload service <b>1.0.3</b> and received an 18.7 MB phone video from mobile data in 25–30 s.")
+P("<b>Pi already on REV8 or REV7?</b> Only section 11 “From REV8 or REV7” is needed: copy one file to the Pi and run one command (about 1 minute). It makes uploads from another network (mobile data) much faster.")
+P("<b>Pi already on REV6?</b> Section 11 “From REV6” (one folder, one command), then “From REV8 or REV7”. <b>Pi on REV5?</b> Section 11 “From REV5”, then “From REV6”. <b>Pi on REV4?</b> “From REV4”, "
   "then “From REV5”, then “From REV6”.")
 P("<b>How to paste a file:</b> run the <font name='Mono'>sudo nano …</font> line, paste the code, then "
   "<b>Ctrl+O → Enter → Ctrl+X</b>. Long lines are wrapped, never cut off: a line that starts with an orange "
   "<font name='Mono' color='#c2410c'>»</font> continues the line above it — join the two lines and remove the "
   "<font name='Mono' color='#c2410c'>»</font>. To avoid that, copy the files instead: every file is also attached to "
-  "this PDF (paperclip / attachments panel) and saved next to it in the <font name='Mono'>REV7-files</font> folder (same folder layout as on the Pi).")
+  "this PDF (paperclip / attachments panel) and saved next to it in the <font name='Mono'>REV9-files</font> folder (same folder layout as on the Pi).")
 
-story.append(Paragraph("New in REV7", h2))
+story.append(Paragraph("New in REV9", h2))
+table([
+    ["Area", "REV9 change"],
+    ["Faster upload from any network", "Remote-upload service <b>1.0.3</b>: the website now sends each file over up to "
+        "<b>6 connections at once</b> instead of one. On mobile data one connection often stalls when a packet is lost; "
+        "the others keep going. Measured on the reference Pi 3B+: an 18.7 MB phone video from mobile data in 25–30 s; in a "
+        "lab test with 2% packet loss a 12 MB file took 25 s instead of 2 min 53 s. Every file still checked with SHA-256. "
+        "New package <font name='Mono'>" + PKG_NAME + "</font>: install it on every Pi (section 6B, or section 11 “From REV8 "
+        "or REV7”). A Pi still on 1.0.2 keeps working, at the old single-connection speed."],
+    ["Website 3.3.5", "Settings shows “3.3.5 (Upload from any network)”. The Upload page keeps the phone screen on while "
+        "files are being sent and says “Keep this page open and on screen (do not switch apps) until every file is done”. "
+        "A slow link no longer ends with “The direct connection to the display was lost” after about 20 s. Nothing to "
+        "install: the website updates itself."],
+    ["Speed limit", "The upload cannot be faster than the <b>display's internet</b> (about 0.75 MB/s on the reference "
+        "Pi's Wi-Fi) or the phone's mobile upload speed, whichever is slower. For faster uploads connect the display to "
+        "faster broadband or Ethernet (section 4C)."],
+], [32 * mm, 146 * mm])
+
+story.append(Paragraph("Included from REV8", h2))
+table([
+    ["Area", "REV8 change"],
+    ["Video upload from any network", "Tested and confirmed: <b>videos</b> go to a display on another network exactly like "
+        "photos (Upload page, hole punching, section 4C). Measured on the reference Pi 3B+: 12 MB video in 9 s, 150 MB in "
+        "about 2 min, 400 MB in about 5 min; every file arrived identical (SHA-256). Nothing to install: REV5 (service 1.0.1 "
+        "or newer) already carries videos. New table “Videos from any network” in section 4C."],
+    ["Phone videos", "Most phones record HEVC (H.265). The display converts such a video to H.264 by itself after it "
+        "arrives (a 15 s 1080p HEVC clip: about 30 s on a Pi 3B+). Conversion is stopped after 15 minutes, so very long or "
+        "4K phone videos can fail: record in 1080p (“Most compatible” / H.264) or shorten the video. Limits and messages: "
+        "section 4C and 10."],
+    ["Guide fixes", "Section 11 “From REV4” said to check agent 2.1-ns4, but package 1.0.2 installs 2.1-ns5. The "
+        "installer printed in section 4C still says “REV5 agent 2.1-ns4” in its header comment: only a comment, it installs "
+        "2.1-ns5 (check with <font name='Mono'>--status</font>). The website's message for a renamed or damaged file "
+        "(“… is not a valid MP4 file”) and the video conversion messages are now in section 10."],
+], [32 * mm, 146 * mm])
+
+story.append(Paragraph("Included from REV7", h2))
 table([
     ["Area", "REV7 change"],
     ["Freeze", "On the website's Media page every image and video card has a <b>snowflake</b> button (also "
@@ -193,7 +228,7 @@ table([
                       "package is too old for YouTube) and a weekly timer <font name='Mono'>n-signage-ytdlp-update</font> "
                       "that keeps it current."],
     ["Remote upload 1.0.2", "<font name='Mono'>n-signage-rtc</font> 1.0.2 also accepts YouTube links sent from another "
-                            "network. New package <font name='Mono'>" + PKG_NAME + "</font> (section 4C)."],
+                            "network. New package <font name='Mono'>n-signage-rtc-rev5-1.0.2.tar.gz</font> (replaced by 1.0.3 in REV9)."],
     ["Code fixes", "Cloud agent header said <font name='Mono'>2.1-ns2</font> although the file was a newer version (now "
                    "states 2.1-ns5); section 7 expected service 1.0.1 and agent 2.1-ns4 (now 1.0.2 and 2.1-ns5); the cover "
                    "said “copy three files” for a REV4 upgrade (it is one package and two files)."],
@@ -258,7 +293,7 @@ table([
                      "or stuttering video."],
     ["Readability", "REV2 cut off long lines (hotspot and enable commands, long code lines). All lines are now complete."],
 ], [32 * mm, 146 * mm])
-P("Full error list with causes and fixes: <b>section 10</b>. Upgrading a Pi that already runs REV6, REV5, REV4, REV3 or REV2: <b>section 11</b>.", small)
+P("Full error list with causes and fixes: <b>section 10</b>. Upgrading a Pi that already runs REV7, REV6, REV5, REV4, REV3 or REV2: <b>section 11</b>.", small)
 story.append(PageBreak())
 
 # ------------------------------------------------------------------ 1-2
@@ -401,11 +436,11 @@ P("Replaces the Raspberry Pi boot screens with the N-Sinages animation, turned t
   "(about 3 minutes, shown from the next boot).")
 story.append(Paragraph("Animation frames — copy, do not type", h2))
 P("150 pictures <font name='Mono'>frame-000.png … frame-149.png</font> (12 MB), 10 per second. They are in "
-  "<font name='Mono'>REV7-files/usr/share/n-signage/splash-frames</font> next to this PDF (not attached to the PDF: too "
-  "big). From the laptop, in the folder that holds REV7-files (replace &lt;pi-ip&gt; with the Pi's address, "
+  "<font name='Mono'>REV9-files/usr/share/n-signage/splash-frames</font> next to this PDF (not attached to the PDF: too "
+  "big). From the laptop, in the folder that holds REV9-files (replace &lt;pi-ip&gt; with the Pi's address, "
   "<font name='Mono'>hostname -I</font> on the Pi):")
 commands([
-    "scp -r REV7-files/usr/share/n-signage/splash-frames ns@<pi-ip>:/tmp/",
+    "scp -r REV9-files/usr/share/n-signage/splash-frames ns@<pi-ip>:/tmp/",
 ])
 P("Then on the Pi:")
 commands([
@@ -442,9 +477,35 @@ P("How it works: when the customer opens the Upload page, the website tells the 
   "straight from the browser to the display, encrypted (DTLS), checked with SHA-256, and is saved through the same "
   "<font name='Mono'>/api/upload</font> as a same-Wi-Fi upload. Nothing listens on a public port; the display only makes "
   "outgoing connections. Same-Wi-Fi upload keeps working exactly as before.")
+story.append(Paragraph("Videos from any network — measured (REV8, speeds REV9)", h2))
+table([
+    ["Item", "Value"],
+    ["File types", "MP4, MOV, MKV, WEBM, AVI (and the images). The website checks that the content matches the "
+                   "extension before sending. <b>M4V</b>: the website accepts it but the display refuses it: rename "
+                   "it to .mp4 first (section 10)."],
+    ["Largest file", "499 MB per file (the display's limit is 500 MB). Up to 20 files per Upload."],
+    ["Speed (measured, Pi 3B+)", "Same Wi-Fi / fast broadband: 12 MB in 9 s, 150 MB in about 2 min, 400 MB in about 5 "
+                                 "min (about 1.3 MB/s; the Pi's processor sets the pace). <b>From mobile data with service "
+                                 "1.0.3 (REV9)</b>: 18.7 MB in 25–30 s. The website opens up to 6 connections per upload "
+                                 "(the extra ones join after about 6 s, so a small photo still uses one)."],
+    ["What sets the speed", "The slower of: the display's internet download speed (reference Pi on Wi-Fi: about 0.75 MB/s) "
+                            "and the phone's mobile upload speed. 2–5 s for a big video needs a faster connection at the "
+                            "display (broadband or Ethernet). Do not put the display on the <b>same phone's hotspot</b> "
+                            "that is uploading: the data then crosses the mobile network twice (measured about 50 KB/s)."],
+    ["Keep the page on screen", "Keep the Upload page open and on screen until every file says “Checksum verified by the "
+                                "display”. Website 3.3.5 keeps the screen on; switching apps or locking the phone stops "
+                                "the upload."],
+    ["H.264 video", "Saved as it is and plays at once (most WhatsApp and screen-recorded videos)."],
+    ["HEVC / H.265 (most phones)", "Converted to H.264 on the display after it arrives (measured: 15 s 1080p clip in about 30 "
+                                   "s, roughly 2× the video's length). The page waits and then shows “Checksum verified”. "
+                                   "Conversion stops after <b>15 minutes</b>: a long or 4K phone video can fail with "
+                                   "“video processing timed out” (section 10). Record in 1080p or send a shorter video."],
+    ["4K H.264", "Saved without conversion, but a Pi 3B+ cannot play 4K smoothly. Send 1080p or smaller."],
+    ["Free storage", "Needs the file's size free; a video that must be converted needs twice its size + 100 MB."],
+], [44 * mm, 134 * mm])
 story.append(Paragraph("The package — copy, do not type", h2))
-P(f"<font name='Mono'>{PKG_NAME}</font> (14 MB) is in <font name='Mono'>REV7-files</font> next to this PDF. It contains "
-  "the service program 1.0.2 for every Pi (64-bit and 32-bit Raspberry Pi OS), the systemd unit, cloud agent 2.1-ns5, the "
+P(f"<font name='Mono'>{PKG_NAME}</font> (14 MB) is in <font name='Mono'>REV9-files</font> next to this PDF. It contains "
+  "the service program 1.0.3 for every Pi (64-bit and 32-bit Raspberry Pi OS), the systemd unit, cloud agent 2.1-ns5, the "
   "installer and checksums. The installer checks the checksums, picks the right program for the Pi, backs up the old "
   "cloud agent and starts everything. It is installed in section 6B, after the first boot (it needs the "
   "<font name='Mono'>cloud_secret</font> that the cloud agent creates on its first start).")
@@ -584,9 +645,9 @@ P("<font name='Mono'>n-signage-upload</font> and <font name='Mono'>n-signage-tun
   "<font name='Mono'>systemd-analyze verify</font> should print nothing.", small)
 
 story.append(Paragraph("6B. UPLOAD FROM ANY NETWORK — INSTALL (after the reboot)", h1))
-P("<b>Step 1 — on the laptop</b> (PowerShell or Terminal, in the folder that holds REV7-files). Replace "
+P("<b>Step 1 — on the laptop</b> (PowerShell or Terminal, in the folder that holds REV9-files). Replace "
   "&lt;pi-ip&gt; with the Pi's address; type the Pi password when asked and wait for 100%:")
-commands([f"scp REV7-files/{PKG_NAME} ns@<pi-ip>:/tmp/"])
+commands([f"scp REV9-files/{PKG_NAME} ns@<pi-ip>:/tmp/"])
 P("<b>Step 2 — log in to the Pi</b> (still on the laptop):")
 commands(["ssh ns@<pi-ip>"])
 P("The prompt changes to <font name='Mono'>ns@…:~ $</font>. Everything below runs <b>on the Pi</b>, not in PowerShell.")
@@ -603,11 +664,11 @@ P("The <font name='Mono'>sha256sum</font> line must print the value in section 4
   "“backed up” line appears only the first time):", small)
 story.append(XPreformatted(escape(
     "  \u2713 package checksums verified\n"
-    "  ✓ service binary 1.0.2 → /usr/local/bin/n-signage-rtc\n"
+    "  ✓ service binary 1.0.3 → /usr/local/bin/n-signage-rtc\n"
     "  ✓ systemd unit /etc/systemd/system/n-signage-rtc.service\n"
     "  ✓ previous agent backed up to /home/ns/n-signage/app/cloud_agent.py.pre-rev5.bak\n"
     "  ✓ cloud agent 2.1-ns5 → /home/ns/n-signage/app/cloud_agent.py\n"
-    "  health: {\"deviceId\": \"…\", \"ok\": true, …, \"state\": \"ready\", \"version\": \"1.0.2\"}\n"
+    "  health: {\"deviceId\": \"…\", \"ok\": true, …, \"state\": \"ready\", \"version\": \"1.0.3\"}\n"
     "  ✓ n-signage-rtc is running\n"
     "  ✓ cloud agent restarted").replace("✓", '<font name="Sym">✓</font>'), code))
 P("In the <font name='Mono'>--status</font> output check: <font name='Mono'>\"state\": \"ready\"</font>, "
@@ -617,7 +678,7 @@ P("In the <font name='Mono'>--status</font> output check: <font name='Mono'>\"st
   "network (shop/home broadband or a phone hotspot). Stay logged in for section 6C.")
 
 story.append(Paragraph("6C. YOUTUBE VIDEOS — INSTALL (after 6B)", h1))
-P("<b>Step 1 — on the laptop</b>, in the folder that holds REV7-files (a second PowerShell window, or type "
+P("<b>Step 1 — on the laptop</b>, in the folder that holds REV9-files (a second PowerShell window, or type "
   "<font name='Mono'>exit</font> to leave the Pi first):")
 commands([f"scp -r {FILES}/youtube ns@<pi-ip>:/tmp/", "ssh ns@<pi-ip>"])
 P("<b>Step 2 — on the Pi</b> (the display needs internet: this downloads yt-dlp, about 1 minute):")
@@ -661,7 +722,7 @@ table([
                                                        "One or two “Temporary failure in name resolution” lines right after "
                                                        "boot are normal (Wi-Fi not up yet)."],
     ["systemctl is-active n-signage-rtc", "active"],
-    ["curl -s http://127.0.0.1:5081/health", "JSON with \"state\":\"ready\" and \"version\":\"1.0.2\"."],
+    ["curl -s http://127.0.0.1:5081/health", "JSON with \"state\":\"ready\" and \"version\":\"1.0.3\"."],
     ["/usr/local/bin/n-signage-rtc nat-check", "RESULT: GOOD for a network that allows uploads from other networks (section 10)."],
     ["sudo ss -lntup | grep -E ':5000|:5002|:8080|:50500|:5081'", "All five listening; 5081 only on 127.0.0.1 (the remote-upload "
                                                                   "service's local health page). 8090 is gone since REV3."],
@@ -693,8 +754,9 @@ table([
     ["Website", "<font name='Mono'>https://software.nsinages.in/</font> — add / claim the display on the Devices page."],
     ["Upload from any network", "Phone or laptop on <b>any</b> network (mobile data, home, office). Upload page → wait "
                                 "until the display shows <b>“Ready: direct upload from any network”</b> (about 5–15 s) → "
-                                "choose files → Upload. Each file ends with <b>“Checksum verified by the display”</b>, then "
-                                "plays. Keep the page open until it finishes. If it says “Unable to establish a direct "
+                                "choose images or videos → Upload. Each file ends with <b>“Checksum verified by the display”</b>, "
+                                "then plays. Keep the page open until it finishes (a 150 MB video takes about 2 minutes; a "
+                                "phone video in HEVC is converted on the display first, about twice its length). If it says “Unable to establish a direct "
                                 "connection”, one of the two networks blocks hole punching (section 10): try another network "
                                 "(e.g. phone mobile data) or upload on the same Wi-Fi as the display."],
     ["Upload (same Wi-Fi)", "On the <b>same Wi-Fi as the display</b> the website may use the local path instead. Upload page → choose files → Upload. "
@@ -737,7 +799,7 @@ table([
     ["Customer Wi-Fi password", "Saved by the Wi-Fi setup page in NetworkManager"],
     ["Hotspot password", "N-Signage-Setup profile (section 5)"],
 ], [50 * mm, 128 * mm])
-P("REV5, REV6 and REV7 add no new secret: YouTube links need no account or key, Freeze keeps only a file name in "
+P("REV5 to REV9 add no new secret: YouTube links need no account or key, Freeze keeps only a file name in "
   "<font name='Mono'>data/freeze.json</font>; the remote-upload service signs in with the same <font name='Mono'>cloud_secret</font>. "
   "REV2's receiver private key, Cloudflare tunnel credential, /etc/n-signage-tunnel.env and Cloudflare API token are no "
   "longer used.", small)
@@ -746,6 +808,63 @@ P("REV5, REV6 and REV7 add no new secret: YouTube links need no account or key, 
 story.append(PageBreak())
 story.append(Paragraph("10. ERRORS FOUND — CAUSE AND FIX", h1))
 P("Found while installing and testing on the reference Pi (13 and 17–19 Dec 2026). Every fix is already part of the sections above.")
+story.append(Paragraph("Found in REV9 testing (faster upload)", h2))
+table([
+    ["Error seen", "Cause", "Fix"],
+    ["Upload from mobile data is very slow (a short video takes 4–6 minutes; 30–70 KB/s).",
+     "Service 1.0.2 sends a file over one connection; on mobile data each lost packet stalls it.",
+     "Install service 1.0.3 (section 11 “From REV8 or REV7”). Check: <font name='Mono'>curl -s "
+     "http://127.0.0.1:5081/health</font> shows \"version\":\"1.0.3\"."],
+    ["“The direct connection to the display was lost.” about 20 s into a slow upload (file was still moving).",
+     "Website 3.3.4 and older took the slow link for a dead one: the display's replies waited behind the file data.",
+     "Fixed on the website (3.3.5). Reload the page (pull down) to get the new version, send again."],
+    ["Upload stops when the phone screen turns off or the user switches app; Pi log shows "
+     "<font name='Mono'>closed (idle)</font>.",
+     "The phone pauses a page that is not on screen, so the connection goes quiet.",
+     "Keep the Upload page open and on screen until every file is done. Website 3.3.5 keeps the screen on by itself."],
+    ["About 50 KB/s although both phone and display have signal.",
+     "The display was connected to the <b>same phone's hotspot</b> that was uploading: every byte goes up and back down "
+     "the mobile network.",
+     "Connect the display to other Wi-Fi (shop broadband or another phone's hotspot)."],
+    ["Customer wants a big video in 2–5 s.",
+     "The upload already uses the display's whole internet speed (reference Pi: about 0.75 MB/s; 18.7 MB ≈ 25 s).",
+     "Faster broadband or Ethernet at the display, or send a smaller (1080p, shorter) video. No setting on the Pi changes it."],
+], [52 * mm, 58 * mm, 68 * mm])
+story.append(Paragraph("Found in REV8 testing (videos from any network)", h2))
+table([
+    ["Error seen", "Cause", "Fix"],
+    ["Upload page: “<i>name</i>.mp4” is not a valid MP4 file (its content does not match the extension).",
+     "The file was renamed (for example a .mov called .mp4) or is damaged. The website checks the content before sending.",
+     "Send the original file with its own extension, or export it again from the phone."],
+    ["“This file is larger than the display accepts (499 MB).”",
+     "The video is bigger than the display's 500 MB limit.",
+     "Shorten or compress the video (1080p is enough for the TV), then send it again."],
+    ["“The display received the file but could not save it. video processing timed out; existing media was preserved”.",
+     "The video is HEVC (or another codec) and converting it on the Pi took more than 15 minutes: long or 4K phone videos.",
+     "Record in 1080p / “Most compatible” (H.264) on the phone, or send a shorter video. Nothing else on the display "
+     "changed."],
+    ["“The display received the file but could not save it. video conversion failed; existing media was preserved”.",
+     "ffmpeg on the Pi could not read the video (damaged or unusual format).",
+     "Play the file on the phone / PC to check it, export it again as MP4 (H.264), send again."],
+    ["“The display does not have enough free storage for this file.”",
+     "Less free space on the SD card than the video needs (twice its size + 100 MB when it must be converted).",
+     "Delete old media on the Media page, then send again."],
+    ["“The transfer to the display stopped making progress.” or “The direct connection to the display was lost.”",
+     "The phone's or the display's network really dropped during a long video (weak mobile signal, Wi-Fi changed, phone "
+     "locked). For the same message after about 20 s on a slow link, see REV9 above.",
+     "Keep the phone unlocked with the Upload page open and a steady signal; send it again (the display throws away "
+     "incomplete files)."],
+    ["“The display did not confirm that it saved the file.”",
+     "The connection ended while the display was still saving or converting.",
+     "Open the Media page and check whether the video is there before sending it again."],
+    ["Video saved (“Checksum verified”) but does not play or stutters.",
+     "4K H.264 video: saved without conversion, but too heavy for a Pi 3B+.",
+     "Delete it on the Media page and send a 1080p version."],
+    ["“The display received the file but could not save it. unsupported file type”, for an .m4v video.",
+     "The website accepts .m4v, but the display's media service (app.py) does not.",
+     "Rename the file from .m4v to .mp4 (same format inside) and send it again."],
+], [52 * mm, 63 * mm, 63 * mm])
+
 story.append(Paragraph("Found in REV7 testing (Freeze)", h2))
 table([
     ["Error seen", "Cause", "Fix"],
@@ -832,9 +951,9 @@ table([
      "Run <font name='Mono'>ssh ns@&lt;pi-ip&gt;</font> first; paste the Pi commands only after the prompt shows "
      "<font name='Mono'>ns@…</font>, one line at a time (section 6B)."],
     ["<font name='Mono'>scp</font>: “Could not resolve hostname &lt;pi-ip&gt;” or “No such file or directory”.",
-     "&lt;pi-ip&gt; was not replaced, or the command ran outside the folder that holds REV7-files.",
+     "&lt;pi-ip&gt; was not replaced, or the command ran outside the folder that holds REV9-files.",
      "Use the Pi's address (<font name='Mono'>hostname -I</font> on the Pi or the Devices page); run scp in the folder "
-     "that holds REV7-files."],
+     "that holds REV9-files."],
     ["ssh/scp: <font name='Mono'>WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED</font>.",
      "The Pi was re-flashed (new SD card image), so its key changed.",
      "On the laptop: <font name='Mono'>ssh-keygen -R &lt;pi-ip&gt;</font>, then connect again."],
@@ -852,7 +971,7 @@ table([
     ["Pi log after moving the display to another Wi-Fi: <font name='Mono'>context deadline exceeded … awaiting "
      "headers</font>, uploads not picked up for minutes.",
      "Service 1.0.0 kept reusing connections of the old network.",
-     "Fixed in service 1.0.1 (and 1.0.2, this package): short timeouts and fresh connections after an error."],
+     "Fixed in service 1.0.1 (and 1.0.3, this package): short timeouts and fresh connections after an error."],
     ["Installer printed “cloud agent 2.1-ns2” although 2.1-ns4 was installed.",
      "Display bug in the first installer (read the version from the file's history note).",
      "Fixed in this package; <font name='Mono'>--status</font> always showed the right version."],
@@ -952,9 +1071,30 @@ table(errs, [52 * mm, 58 * mm, 68 * mm])
 P("<b>Heat:</b> a Pi 3B+ without a heatsink slows itself down above 60 °C "
   "(<font name='Mono'>vcgencmd get_throttled</font> shows 0x80008). Fit a heatsink or a small fan in closed TV mounts.", small)
 
-story.append(Paragraph("11. UPGRADE A PI THAT ALREADY RUNS REV6, REV5, REV4, REV3 OR REV2", h1))
+story.append(Paragraph("11. UPGRADE A PI THAT ALREADY RUNS REV8, REV7, REV6, REV5, REV4, REV3 OR REV2", h1))
+story.append(Paragraph("From REV8 or REV7 (faster upload, service 1.0.3)", h2))
+P("One step. On the laptop, in the folder that holds REV9-files (replace &lt;pi-ip&gt;; type the Pi password when asked):")
+commands([f"scp REV9-files/{PKG_NAME} ns@<pi-ip>:/tmp/", "ssh ns@<pi-ip>"])
+P("Then on the Pi:")
+commands([
+    "cd /tmp",
+    f"sha256sum {PKG_NAME}",
+    f"tar -xzf {PKG_NAME}",
+    "cd n-signage-rtc-rev5",
+    "sudo ./install-rtc-service.sh",
+    "sudo ./install-rtc-service.sh --status",
+])
+P("The <font name='Mono'>sha256sum</font> line must print the value in section 4C. Expected: "
+  "“<font name='Sym'>✓</font> service binary 1.0.3”, health <font name='Mono'>\"state\": \"ready\", \"version\": "
+  "\"1.0.3\"</font>, “<font name='Sym'>✓</font> n-signage-rtc is running”. The cloud agent stays 2.1-ns5 and media, "
+  "settings and Freeze are not touched. The display may be unreachable for about 10 s while the service restarts. "
+  "To undo: install <font name='Mono'>n-signage-rtc-rev5-1.0.2.tar.gz</font> from the REV8 folder the same way.", small)
+P("<b>Test:</b> from a phone on <b>mobile data</b> (not the display's Wi-Fi), send one video of 10–20 MB on the Upload "
+  "page: it must end with “Checksum verified by the display” in well under a minute on a normal 4G signal. On the Pi, "
+  "<font name='Mono'>journalctl -u n-signage-rtc -n 40 --no-pager | grep lane</font> shows lines "
+  "“lane 1 answered” … “lane 5 answered” (the extra connections).", small)
 story.append(Paragraph("From REV6 (Freeze)", h2))
-P("One step. On the laptop, in the folder that holds REV7-files:")
+P("One step. On the laptop, in the folder that holds REV9-files:")
 commands([f"scp -r {FILES}/freeze ns@<pi-ip>:/tmp/", "ssh ns@<pi-ip>"])
 P("Then on the Pi:")
 commands([
@@ -970,9 +1110,9 @@ P("<b>Test:</b> on the Media page (same Wi-Fi), press the snowflake on one image
   "appears and within 3 s the TV shows only that image. Press <b>Unfreeze</b>: the playlist continues. Without the "
   "website, use the curl test at the end of section 4E.", small)
 story.append(Paragraph("From REV5 (YouTube videos)", h2))
-P("Two steps. On the laptop, in the folder that holds REV7-files:")
-commands([f"scp REV7-files/{PKG_NAME} ns@<pi-ip>:/tmp/", f"scp -r {FILES}/youtube ns@<pi-ip>:/tmp/", "ssh ns@<pi-ip>"])
-P("Then on the Pi (remote-upload service 1.0.2, so YouTube links also work from another network; then YouTube itself):")
+P("Two steps. On the laptop, in the folder that holds REV9-files:")
+commands([f"scp REV9-files/{PKG_NAME} ns@<pi-ip>:/tmp/", f"scp -r {FILES}/youtube ns@<pi-ip>:/tmp/", "ssh ns@<pi-ip>"])
+P("Then on the Pi (remote-upload service 1.0.3, so YouTube links also work from another network; then YouTube itself):")
 commands([
     "cd /tmp",
     f"tar -xzf {PKG_NAME}",
@@ -981,14 +1121,14 @@ commands([
     "sudo bash install-youtube.sh",
     "sudo bash install-youtube.sh --status",
 ])
-P("Check the rtc health line shows <font name='Mono'>\"version\": \"1.0.2\"</font> and the YouTube checks of section 6C, "
-  "then do “From REV6” above (Freeze). "
+P("Check the rtc health line shows <font name='Mono'>\"version\": \"1.0.3\"</font> and the YouTube checks of section 6C, "
+  "then do “From REV6” above (Freeze). The package is already 1.0.3, so “From REV8 or REV7” is not needed after it. "
   "To undo YouTube: copy each <font name='Mono'>*.pre-youtube.bak</font> in <font name='Mono'>/home/ns/n-signage/app</font> "
   "and <font name='Mono'>/home/ns/n-signage/player</font> back over its file and restart "
   "<font name='Mono'>n-signage-api n-signage-player n-signage-cloud</font>.", small)
 story.append(Paragraph("From REV4 (upload from any network)", h2))
-P("Three steps on a REV4 Pi: this package, then “Image display time” below, then “From REV5” above. On the laptop, in the folder that holds REV7-files:")
-commands([f"scp REV7-files/{PKG_NAME} ns@<pi-ip>:/tmp/", "ssh ns@<pi-ip>"])
+P("Three steps on a REV4 Pi: this package, then “Image display time” below, then “From REV5” above. On the laptop, in the folder that holds REV9-files:")
+commands([f"scp REV9-files/{PKG_NAME} ns@<pi-ip>:/tmp/", "ssh ns@<pi-ip>"])
 P("Then on the Pi:")
 commands([
     "cd /tmp",
@@ -997,13 +1137,13 @@ commands([
     "sudo ./install-rtc-service.sh",
     "sudo ./install-rtc-service.sh --status",
 ])
-P("Check <font name='Mono'>\"state\": \"ready\"</font>, agent 2.1-ns4 and the network check (section 6B). To undo: "
+P("Check <font name='Mono'>\"state\": \"ready\"</font>, agent 2.1-ns5 and the network check (section 6B). To undo: "
   "<font name='Mono'>sudo ./install-rtc-service.sh --uninstall</font> (restores the previous cloud agent). "
   "Then do “Image display time” below, then the YouTube part of “From REV5” (from <font name='Mono'>scp -r</font>).", small)
 story.append(Paragraph("Image display time (REV4, and Pis set up with the first REV5 print)", h2))
-P("On the laptop, in the folder that holds REV7-files:")
+P("On the laptop, in the folder that holds REV9-files:")
 commands([
-    "scp REV7-files/home/ns/n-signage/player/player.py REV7-files/home/ns/n-signage/player/durations.lua ns@<pi-ip>:/tmp/",
+    "scp REV9-files/home/ns/n-signage/player/player.py REV9-files/home/ns/n-signage/player/durations.lua ns@<pi-ip>:/tmp/",
     "ssh ns@<pi-ip>",
 ])
 P("Then on the Pi:")
@@ -1059,8 +1199,8 @@ def on_page(c, doc):
 
 os.makedirs(OUT_DIR, exist_ok=True)
 doc = BaseDocTemplate(OUT_PDF, pagesize=A4, leftMargin=16 * mm, rightMargin=16 * mm, topMargin=14 * mm,
-                      bottomMargin=18 * mm, title="N-Signage Employee Copy-Paste Deployment Guide REV7",
-                      author="N-Signage", subject="Raspberry Pi display deployment, revision 7 (Freeze)")
+                      bottomMargin=18 * mm, title="N-Signage Employee Copy-Paste Deployment Guide " + REV,
+                      author="N-Signage", subject="Raspberry Pi display deployment, revision 8 (video upload from any network)")
 frame = Frame(doc.leftMargin, doc.bottomMargin, doc.width, doc.height, id="f")
 doc.addPageTemplates([PageTemplate(id="p", frames=[frame], onPage=on_page)])
 doc.build(story)
