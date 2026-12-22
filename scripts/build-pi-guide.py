@@ -25,8 +25,8 @@ RTC_PKG = sys.argv[7]     # the REV5 remote-upload package (tar.gz)
 RTC_SRC = sys.argv[8]     # repo N-Signage/rtc-service (unit + installer, printed for reference)
 PKG_NAME = os.path.basename(RTC_PKG)
 PKG_SHA = hashlib.sha256(open(RTC_PKG, "rb").read()).hexdigest()
-REV, DATE = "REV10", "20 Dec 2026"
-FILES = "REV10-files"   # folder next to the PDF
+REV, DATE = "REV11", "22 Dec 2026"
+FILES = "REV11-files"   # folder next to the PDF
 
 F = "C:/Windows/Fonts/"
 pdfmetrics.registerFont(TTFont("Body", F + "arial.ttf"))
@@ -144,23 +144,49 @@ def table(rows, widths, header=True, mono_first=False):
 # ------------------------------------------------------------------ cover
 story.append(Paragraph("N-SIGNAGE", ParagraphStyle("t0", parent=h1, fontSize=24, leading=28, spaceBefore=0)))
 story.append(Paragraph("EMPLOYEE COPY-PASTE DEPLOYMENT GUIDE", ParagraphStyle("t1", parent=h1, fontSize=15, textColor=INK)))
-P("V2 + V3 + Same-Wi-Fi Upload + Boot Screen + Upload From Any Network + YouTube Videos + Freeze + Video Upload From Any Network + Faster Upload + <b>Media Page From Any Network</b> &nbsp;•&nbsp; <b>REVISION 10</b> &nbsp;•&nbsp; 20 DEC 2026 &nbsp;•&nbsp; replaces REV9", small)
+P("V2 + V3 + Same-Wi-Fi Upload + Boot Screen + Upload From Any Network + YouTube Videos + Freeze + Video Upload From Any Network + Faster Upload + Media Page From Any Network + <b>Wi-Fi Setup Page Opens By Itself</b> &nbsp;•&nbsp; <b>REVISION 11</b> &nbsp;•&nbsp; 22 DEC 2026 &nbsp;•&nbsp; replaces REV10", small)
 story.append(Spacer(1, 6))
 P("<b>Tested end to end</b> on a Raspberry Pi 3B+ running Raspberry Pi OS (Debian 13 trixie, 64-bit) with the desktop "
   "(labwc) logged in automatically as the first user (uid 1000). Every command and file below is the exact one running "
   "on that reference Pi (display <font name='Mono'>205b0538eeec019d</font>), which received an image from a phone on a "
   "different network and downloaded and played a full YouTube video on 18 Dec 2026, and was frozen on one image and on "
-  "one video from the website on 19 Dec 2026. On 19 Dec 2026 it also received <b>videos</b> over hole punching: 12 MB to 400 MB, and a phone video in HEVC that the Pi converted by itself, each checked byte for byte (SHA-256). Later on 19 Dec 2026 it ran remote-upload service <b>1.0.5</b>: a browser that could not reach the display's address saw every picture on the Media page (23 s), opened a full 8 MB image (12 s) and sent Freeze, all over hole punching.")
-P("<b>Pi already on REV9, REV8 or REV7?</b> Only section 11 “From REV9, REV8 or REV7” is needed: copy one file to the Pi and run one command (about 1 minute). It lets the Media page show pictures, open files and Freeze from another network, and keeps the faster upload of REV9.")
-P("<b>Pi already on REV6?</b> Section 11 “From REV6” (one folder, one command), then “From REV9, REV8 or REV7”. <b>Pi on REV5?</b> Section 11 “From REV5”, then “From REV6”. <b>Pi on REV4?</b> “From REV4”, "
+  "one video from the website on 19 Dec 2026. On 19 Dec 2026 it also received <b>videos</b> over hole punching: 12 MB to 400 MB, and a phone video in HEVC that the Pi converted by itself, each checked byte for byte (SHA-256). Later on 19 Dec 2026 it ran remote-upload service <b>1.0.5</b>: a browser that could not reach the display's address saw every picture on the Media page (23 s), opened a full 8 MB image (12 s) and sent Freeze, all over hole punching. On 22 Dec 2026 a Samsung Galaxy A35 (Android) joined its setup hotspot and <b>opened the Wi-Fi setup page by itself</b> within 8 s.")
+P("<b>Pi already on REV10?</b> Only section 11 “From REV10” is needed: copy two small files to the Pi and run four commands (about 1 minute). After that a phone that joins the setup hotspot opens the Wi-Fi setup page by itself.")
+P("<b>Pi already on REV9, REV8 or REV7?</b> Section 11 “From REV9, REV8 or REV7” (one file, one command: Media page from another network, faster upload), then “From REV10”.")
+P("<b>Pi already on REV6?</b> Section 11 “From REV6” (one folder, one command), then “From REV9, REV8 or REV7”, then “From REV10”. <b>Pi on REV5?</b> Section 11 “From REV5”, then “From REV6”. <b>Pi on REV4?</b> “From REV4”, "
   "then “From REV5”, then “From REV6”.")
 P("<b>How to paste a file:</b> run the <font name='Mono'>sudo nano …</font> line, paste the code, then "
   "<b>Ctrl+O → Enter → Ctrl+X</b>. Long lines are wrapped, never cut off: a line that starts with an orange "
   "<font name='Mono' color='#c2410c'>»</font> continues the line above it — join the two lines and remove the "
   "<font name='Mono' color='#c2410c'>»</font>. To avoid that, copy the files instead: every file is also attached to "
-  "this PDF (paperclip / attachments panel) and saved next to it in the <font name='Mono'>REV10-files</font> folder (same folder layout as on the Pi).")
+  "this PDF (paperclip / attachments panel) and saved next to it in the <font name='Mono'>REV11-files</font> folder (same folder layout as on the Pi).")
 
-story.append(Paragraph("New in REV10", h2))
+story.append(Paragraph("New in REV11", h2))
+table([
+    ["Area", "REV11 change"],
+    ["Wi-Fi setup page opens by itself", "When a phone joins the display's setup hotspot "
+        "(<font name='Mono'>N-Signage-Setup</font> / the customer's hotspot name), the <b>Wi-Fi setup page now opens by "
+        "itself</b>, like a hotel Wi-Fi sign-in page. Before, nothing opened and the phone said “No internet”: the "
+        "customer had to type <font name='Mono'>http://10.42.0.1:5002/wifi</font> by hand."],
+    ["Why it did not open", "A phone opens a sign-in page only when its own internet check reaches the network. The "
+        "hotspot passed that check on to the internet: with no internet on the display the check failed (no page), and "
+        "with internet it passed (“internet works”, no page). Now the hotspot answers every website name with the "
+        "address <font name='Mono'>192.0.2.1</font> and sends plain web traffic to the setup page, so the check always "
+        "lands there. <b>Not</b> the display's own address 10.42.0.1: Android skips the check when the answer is a "
+        "private address (seen in testing: 43 look-ups, no check)."],
+    ["Files", "<font name='Mono'>/etc/n-signage-portal.nft</font> <b>[UPDATED]</b> and "
+        "<font name='Mono'>/etc/NetworkManager/dnsmasq-shared.d/n-signage-portal.conf</font> <b>[NEW]</b> (section 4). "
+        "Nothing else on the Pi changes: media, settings, uploads and the customer's Wi-Fi are not touched."],
+    ["What the customer notices", "While the phone is on the <b>setup hotspot</b>, other websites (also "
+        "software.nsinages.in) do not open. That is on purpose: it is what makes the setup page appear every time. "
+        "After saving the shop's Wi-Fi, switch the phone back to normal Wi-Fi or mobile data."],
+    ["Website (no install)", "Each display is shown by its <b>own name</b> (for example “ns01”) instead of “ns (ns01)”. "
+        "The storage box gets a line “Media: 18 MB · 12 files”: the disk figure (about 5.2 GB, mostly the Pi's own "
+        "system) does not move for small uploads, the media line does, and shows “0 MB · 0 files” after deleting "
+        "everything. Live once the website update is published."],
+], [32 * mm, 146 * mm])
+
+story.append(Paragraph("Included from REV10", h2))
 table([
     ["Area", "REV10 change"],
     ["Media page from any network", "Remote-upload service <b>1.0.5</b>. From a phone or computer on <b>another network</b> "
@@ -403,7 +429,15 @@ file_section("V3 portal_redirect.py", "/home/ns/n-signage-v3/portal_redirect.py"
 file_section("wifi_fallback.sh", "/home/ns/n-signage-v3/wifi_fallback.sh", f"{PI}/wifi_fallback.sh", "UNCHANGED")
 file_section("discovery_server.py", "/home/ns/n-signage/discovery/discovery_server.py",
              f"{PI}/discovery_server.py", "UNCHANGED")
-file_section("n-signage-portal.nft", "/etc/n-signage-portal.nft", f"{PI}/portal.nft", "UNCHANGED")
+file_section("n-signage-portal.nft", "/etc/n-signage-portal.nft", f"{PI}/portal.nft", "UPDATED",
+             "<b>REV11:</b> hotspot DNS always goes to the Pi, HTTPS / DNS-over-TLS / QUIC from the hotspot is refused, "
+             "and the file replaces an older table when loaded again. Together with the next file a phone opens the "
+             "Wi-Fi setup page by itself.")
+file_section("Hotspot DNS answer (captive portal)", "/etc/NetworkManager/dnsmasq-shared.d/n-signage-portal.conf",
+             f"{PI}/portal-dns.conf", "NEW",
+             "<b>REV11.</b> The folder normally exists already; if <font name='Mono'>nano</font> cannot save, run "
+             "<font name='Mono'>sudo mkdir -p /etc/NetworkManager/dnsmasq-shared.d</font> first. The address must stay "
+             "<font name='Mono'>192.0.2.1</font>: with 10.42.0.1 Android phones do not open the page.")
 file_section("V2 API app.py", "/home/ns/n-signage/app/app.py", f"{PI}/app.py", "UPDATED",
              "<b>REV6:</b> <font name='Mono'>\".yt\"</font> added to <font name='Mono'>MEDIA_EXT</font> and the two "
              "<font name='Mono'>youtube</font> lines after the <font name='Mono'>lan_upload</font> lines (they check each "
@@ -458,11 +492,11 @@ P("Replaces the Raspberry Pi boot screens with the N-Sinages animation, turned t
   "(about 3 minutes, shown from the next boot).")
 story.append(Paragraph("Animation frames — copy, do not type", h2))
 P("150 pictures <font name='Mono'>frame-000.png … frame-149.png</font> (12 MB), 10 per second. They are in "
-  "<font name='Mono'>REV10-files/usr/share/n-signage/splash-frames</font> next to this PDF (not attached to the PDF: too "
-  "big). From the laptop, in the folder that holds REV10-files (replace &lt;pi-ip&gt; with the Pi's address, "
+  "<font name='Mono'>REV11-files/usr/share/n-signage/splash-frames</font> next to this PDF (not attached to the PDF: too "
+  "big). From the laptop, in the folder that holds REV11-files (replace &lt;pi-ip&gt; with the Pi's address, "
   "<font name='Mono'>hostname -I</font> on the Pi):")
 commands([
-    "scp -r REV10-files/usr/share/n-signage/splash-frames ns@<pi-ip>:/tmp/",
+    "scp -r REV11-files/usr/share/n-signage/splash-frames ns@<pi-ip>:/tmp/",
 ])
 P("Then on the Pi:")
 commands([
@@ -527,7 +561,7 @@ table([
     ["Free storage", "Needs the file's size free; a video that must be converted needs twice its size + 100 MB."],
 ], [44 * mm, 134 * mm])
 story.append(Paragraph("The package — copy, do not type", h2))
-P(f"<font name='Mono'>{PKG_NAME}</font> (14 MB) is in <font name='Mono'>REV10-files</font> next to this PDF. It contains "
+P(f"<font name='Mono'>{PKG_NAME}</font> (14 MB) is in <font name='Mono'>REV11-files</font> next to this PDF. It contains "
   "the service program 1.0.5 for every Pi (64-bit and 32-bit Raspberry Pi OS), the systemd unit, cloud agent 2.1-ns5, the "
   "installer and checksums. The installer checks the checksums, picks the right program for the Pi, backs up the old "
   "cloud agent and starts everything. It is installed in section 6B, after the first boot (it needs the "
@@ -669,9 +703,9 @@ P("<font name='Mono'>n-signage-upload</font> and <font name='Mono'>n-signage-tun
   "<font name='Mono'>systemd-analyze verify</font> should print nothing.", small)
 
 story.append(Paragraph("6B. UPLOAD FROM ANY NETWORK — INSTALL (after the reboot)", h1))
-P("<b>Step 1 — on the laptop</b> (PowerShell or Terminal, in the folder that holds REV10-files). Replace "
+P("<b>Step 1 — on the laptop</b> (PowerShell or Terminal, in the folder that holds REV11-files). Replace "
   "&lt;pi-ip&gt; with the Pi's address; type the Pi password when asked and wait for 100%:")
-commands([f"scp REV10-files/{PKG_NAME} ns@<pi-ip>:/tmp/"])
+commands([f"scp REV11-files/{PKG_NAME} ns@<pi-ip>:/tmp/"])
 P("<b>Step 2 — log in to the Pi</b> (still on the laptop):")
 commands(["ssh ns@<pi-ip>"])
 P("The prompt changes to <font name='Mono'>ns@…:~ $</font>. Everything below runs <b>on the Pi</b>, not in PowerShell.")
@@ -702,7 +736,7 @@ P("In the <font name='Mono'>--status</font> output check: <font name='Mono'>\"st
   "network (shop/home broadband or a phone hotspot). Stay logged in for section 6C.")
 
 story.append(Paragraph("6C. YOUTUBE VIDEOS — INSTALL (after 6B)", h1))
-P("<b>Step 1 — on the laptop</b>, in the folder that holds REV10-files (a second PowerShell window, or type "
+P("<b>Step 1 — on the laptop</b>, in the folder that holds REV11-files (a second PowerShell window, or type "
   "<font name='Mono'>exit</font> to leave the Pi first):")
 commands([f"scp -r {FILES}/youtube ns@<pi-ip>:/tmp/", "ssh ns@<pi-ip>"])
 P("<b>Step 2 — on the Pi</b> (the display needs internet: this downloads yt-dlp, about 1 minute):")
@@ -760,6 +794,12 @@ table([
      "“NOT INSTALLED” = run section 6C."],
     ["grep -c 'youtube.register(app)' /home/ns/n-signage/app/app.py", "1"],
     ["systemctl is-active n-signage-ytdlp-update.timer", "active"],
+    ["grep '^address' /etc/NetworkManager/dnsmasq-shared.d/n-signage-portal.conf", "address=/#/192.0.2.1 (REV11 setup page)."],
+    ["sudo nft list chain inet nsignage_portal forward | grep -c reject", "2"],
+    ["curl -s -o /dev/null -w '%{http_code} %{redirect_url}\\n' http://10.42.0.1:5002/generate_204",
+     "302 http://10.42.0.1:5002/wifi"],
+    ["Phone: forget the setup hotspot, join it again", "Within about 10 s the Wi-Fi setup page opens by itself (some phones "
+                                                       "show “Sign in to Wi-Fi network” first: tap it)."],
     ["plymouth-set-default-theme", "n-signage"],
     ["cat /var/lib/n-signage/splash.state", "v3 auto landscape 0 150 … (portrait 270 for a Vertical TV)."],
     ["systemctl is-active n-signage-splash.path", "active"],
@@ -836,6 +876,26 @@ P("REV5 to REV10 add no new secret: YouTube links need no account or key, Freeze
 story.append(PageBreak())
 story.append(Paragraph("10. ERRORS FOUND — CAUSE AND FIX", h1))
 P("Found while installing and testing on the reference Pi (13 and 17–19 Dec 2026). Every fix is already part of the sections above.")
+story.append(Paragraph("Found in REV11 testing (Wi-Fi setup page)", h2))
+table([
+    ["Error seen", "Cause", "Fix"],
+    ["Phone joins the setup hotspot, but the setup page does not open; the phone says “No internet” or "
+     "“Connected, no internet”.",
+     "REV10 and older: the hotspot passed the phone's internet check on to the internet. With no internet on the "
+     "display the check failed; with internet it passed. Either way the phone never asked for a sign-in page.",
+     "Section 11 “From REV10” (two files). Check with the section 7 rows for the setup page."],
+    ["Still no setup page although every name is answered by the display (10.42.0.1).",
+     "Found while fixing it on a Samsung Galaxy A35: Android skips its internet check when the answer is a private "
+     "address (the log showed 43 look-ups of connectivitycheck.gstatic.com and no check request).",
+     "Answer <font name='Mono'>192.0.2.1</font>, exactly as in the REV11 file. Do not change it to 10.42.0.1."],
+    ["On the setup hotspot no other website opens (also software.nsinages.in).",
+     "On purpose since REV11: everything from the setup hotspot goes to the setup page.",
+     "After saving the shop's Wi-Fi, switch the phone back to normal Wi-Fi or mobile data. Use the website from there."],
+    ["Laptop SSH over the setup hotspot (ssh ns@10.42.0.1) drops during “From REV10”.",
+     "The last command restarts the hotspot.",
+     "Wait 10 s and connect again, or run the upgrade over the shop Wi-Fi address instead."],
+], [52 * mm, 58 * mm, 68 * mm])
+
 story.append(Paragraph("Found in REV10 testing (Media page from another network)", h2))
 table([
     ["Error seen", "Cause", "Fix"],
@@ -1003,9 +1063,9 @@ table([
      "Run <font name='Mono'>ssh ns@&lt;pi-ip&gt;</font> first; paste the Pi commands only after the prompt shows "
      "<font name='Mono'>ns@…</font>, one line at a time (section 6B)."],
     ["<font name='Mono'>scp</font>: “Could not resolve hostname &lt;pi-ip&gt;” or “No such file or directory”.",
-     "&lt;pi-ip&gt; was not replaced, or the command ran outside the folder that holds REV10-files.",
+     "&lt;pi-ip&gt; was not replaced, or the command ran outside the folder that holds REV11-files.",
      "Use the Pi's address (<font name='Mono'>hostname -I</font> on the Pi or the Devices page); run scp in the folder "
-     "that holds REV10-files."],
+     "that holds REV11-files."],
     ["ssh/scp: <font name='Mono'>WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED</font>.",
      "The Pi was re-flashed (new SD card image), so its key changed.",
      "On the laptop: <font name='Mono'>ssh-keygen -R &lt;pi-ip&gt;</font>, then connect again."],
@@ -1123,10 +1183,28 @@ table(errs, [52 * mm, 58 * mm, 68 * mm])
 P("<b>Heat:</b> a Pi 3B+ without a heatsink slows itself down above 60 °C "
   "(<font name='Mono'>vcgencmd get_throttled</font> shows 0x80008). Fit a heatsink or a small fan in closed TV mounts.", small)
 
-story.append(Paragraph("11. UPGRADE A PI THAT ALREADY RUNS REV9, REV8, REV7, REV6, REV5, REV4, REV3 OR REV2", h1))
-story.append(Paragraph("From REV9, REV8 or REV7 (Media page from any network + faster upload, service 1.0.5)", h2))
-P("One step. On the laptop, in the folder that holds REV10-files (replace &lt;pi-ip&gt;; type the Pi password when asked):")
-commands([f"scp REV10-files/{PKG_NAME} ns@<pi-ip>:/tmp/", "ssh ns@<pi-ip>"])
+story.append(Paragraph("11. UPGRADE A PI THAT ALREADY RUNS REV10, REV9, REV8, REV7, REV6, REV5, REV4, REV3 OR REV2", h1))
+story.append(Paragraph("From REV10 (Wi-Fi setup page opens by itself)", h2))
+P("One step. On the laptop, in the folder that holds REV11-files (replace &lt;pi-ip&gt;; type the Pi password when asked):")
+commands([f"scp {FILES}/etc/n-signage-portal.nft {FILES}/etc/NetworkManager/dnsmasq-shared.d/n-signage-portal.conf ns@<pi-ip>:/tmp/",
+          "ssh ns@<pi-ip>"])
+P("Then on the Pi:")
+commands([
+    "sudo install -m 644 /tmp/n-signage-portal.nft /etc/n-signage-portal.nft",
+    "sudo install -m 644 /tmp/n-signage-portal.conf /etc/NetworkManager/dnsmasq-shared.d/n-signage-portal.conf",
+    "sudo nft -f /etc/n-signage-portal.nft",
+    "sudo nmcli connection up N-Signage-Setup ifname wlan0-ap",
+])
+P("Expected: the first three print nothing, the last one “Connection successfully activated”. Then run the four "
+  "setup-page rows of section 7. Media, settings, uploads and the customer's Wi-Fi are not touched; only phones on the "
+  "setup hotspot are affected (they drop for a few seconds while the hotspot restarts). "
+  "To undo: <font name='Mono'>sudo rm /etc/NetworkManager/dnsmasq-shared.d/n-signage-portal.conf</font>, copy "
+  "<font name='Mono'>etc/n-signage-portal.nft</font> from the REV10 folder back the same way, then the last two commands.", small)
+P("<b>Test:</b> on a phone, forget the setup hotspot and join it again. Within about 10 s the Wi-Fi setup page opens by "
+  "itself (some phones first show “Sign in to Wi-Fi network”: tap it). Tested on Android (Samsung Galaxy A35).", small)
+story.append(Paragraph("From REV9, REV8 or REV7 (Media page from any network + faster upload, service 1.0.5) — then “From REV10”", h2))
+P("One step. On the laptop, in the folder that holds REV11-files (replace &lt;pi-ip&gt;; type the Pi password when asked):")
+commands([f"scp REV11-files/{PKG_NAME} ns@<pi-ip>:/tmp/", "ssh ns@<pi-ip>"])
 P("Then on the Pi:")
 commands([
     "cd /tmp",
@@ -1150,7 +1228,7 @@ P("To be sure the phone really came from another network, look at the Pi log: "
   "“… ↔ browser <b>srflx</b>” = a real connection from another network. “display host ↔ browser <b>host</b>” = the "
   "phone was on the display's own network (not a remote test). “prflx” can be either: repeat with the phone's Wi-Fi off.", small)
 story.append(Paragraph("From REV6 (Freeze)", h2))
-P("One step. On the laptop, in the folder that holds REV10-files:")
+P("One step. On the laptop, in the folder that holds REV11-files:")
 commands([f"scp -r {FILES}/freeze ns@<pi-ip>:/tmp/", "ssh ns@<pi-ip>"])
 P("Then on the Pi:")
 commands([
@@ -1166,8 +1244,8 @@ P("<b>Test:</b> on the Media page (same Wi-Fi), press the snowflake on one image
   "appears and within 3 s the TV shows only that image. Press <b>Unfreeze</b>: the playlist continues. Without the "
   "website, use the curl test at the end of section 4E.", small)
 story.append(Paragraph("From REV5 (YouTube videos)", h2))
-P("Two steps. On the laptop, in the folder that holds REV10-files:")
-commands([f"scp REV10-files/{PKG_NAME} ns@<pi-ip>:/tmp/", f"scp -r {FILES}/youtube ns@<pi-ip>:/tmp/", "ssh ns@<pi-ip>"])
+P("Two steps. On the laptop, in the folder that holds REV11-files:")
+commands([f"scp REV11-files/{PKG_NAME} ns@<pi-ip>:/tmp/", f"scp -r {FILES}/youtube ns@<pi-ip>:/tmp/", "ssh ns@<pi-ip>"])
 P("Then on the Pi (remote-upload service 1.0.5, so YouTube links also work from another network; then YouTube itself):")
 commands([
     "cd /tmp",
@@ -1183,8 +1261,8 @@ P("Check the rtc health line shows <font name='Mono'>\"version\": \"1.0.5\"</fon
   "and <font name='Mono'>/home/ns/n-signage/player</font> back over its file and restart "
   "<font name='Mono'>n-signage-api n-signage-player n-signage-cloud</font>.", small)
 story.append(Paragraph("From REV4 (upload from any network)", h2))
-P("Three steps on a REV4 Pi: this package, then “Image display time” below, then “From REV5” above. On the laptop, in the folder that holds REV10-files:")
-commands([f"scp REV10-files/{PKG_NAME} ns@<pi-ip>:/tmp/", "ssh ns@<pi-ip>"])
+P("Three steps on a REV4 Pi: this package, then “Image display time” below, then “From REV5” above. On the laptop, in the folder that holds REV11-files:")
+commands([f"scp REV11-files/{PKG_NAME} ns@<pi-ip>:/tmp/", "ssh ns@<pi-ip>"])
 P("Then on the Pi:")
 commands([
     "cd /tmp",
@@ -1197,9 +1275,9 @@ P("Check <font name='Mono'>\"state\": \"ready\"</font>, agent 2.1-ns5 and the ne
   "<font name='Mono'>sudo ./install-rtc-service.sh --uninstall</font> (restores the previous cloud agent). "
   "Then do “Image display time” below, then the YouTube part of “From REV5” (from <font name='Mono'>scp -r</font>).", small)
 story.append(Paragraph("Image display time (REV4, and Pis set up with the first REV5 print)", h2))
-P("On the laptop, in the folder that holds REV10-files:")
+P("On the laptop, in the folder that holds REV11-files:")
 commands([
-    "scp REV10-files/home/ns/n-signage/player/player.py REV10-files/home/ns/n-signage/player/durations.lua ns@<pi-ip>:/tmp/",
+    "scp REV11-files/home/ns/n-signage/player/player.py REV11-files/home/ns/n-signage/player/durations.lua ns@<pi-ip>:/tmp/",
     "ssh ns@<pi-ip>",
 ])
 P("Then on the Pi:")
@@ -1256,7 +1334,7 @@ def on_page(c, doc):
 os.makedirs(OUT_DIR, exist_ok=True)
 doc = BaseDocTemplate(OUT_PDF, pagesize=A4, leftMargin=16 * mm, rightMargin=16 * mm, topMargin=14 * mm,
                       bottomMargin=18 * mm, title="N-Signage Employee Copy-Paste Deployment Guide " + REV,
-                      author="N-Signage", subject="Raspberry Pi display deployment, revision 8 (video upload from any network)")
+                      author="N-Signage", subject="Raspberry Pi display deployment, revision 11 (Wi-Fi setup page opens by itself)")
 frame = Frame(doc.leftMargin, doc.bottomMargin, doc.width, doc.height, id="f")
 doc.addPageTemplates([PageTemplate(id="p", frames=[frame], onPage=on_page)])
 doc.build(story)
