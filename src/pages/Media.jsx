@@ -24,6 +24,7 @@ import { armRemoteUpload } from '../api/webrtcApi';
 import ConfirmModal from '../components/ConfirmModal';
 import { isCloudDevice, cloudSetImageDuration } from '../api/cloudApi';
 import StatusBadge from '../components/StatusBadge';
+import { deviceName } from '../utils/deviceDisplay';
 
 // Display on another network: the same-Wi-Fi try can wait for its timeout, so the remote way starts
 // after this long when no same-Wi-Fi picture has arrived yet.
@@ -437,7 +438,7 @@ export default function Media() {
               <option value="">— Select a Raspberry Pi ({devices.length} available) —</option>
               {devices.map(d => (
                 <option key={d.id} value={d.id}>
-                  {d.deviceId} {d.nickName ? `(${d.nickName})` : ''} · {d.ip}
+                  {deviceName(d)} · {d.ip}
                 </option>
               ))}
             </select>
@@ -679,7 +680,7 @@ export default function Media() {
           <span>
             Are you sure you want to delete{' '}
             <strong>{deleteTarget?.filename || deleteTarget?.name}</strong> from{' '}
-            <strong>{selectedDevice?.deviceId}</strong>?
+            <strong>{deviceName(selectedDevice)}</strong>?
             <br /><br />
             This will permanently remove the file from the Raspberry Pi storage.
           </span>

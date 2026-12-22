@@ -257,12 +257,19 @@ export function publicView(device, now = Date.now()) {
     capabilities: device.capabilities || [],
     // Storage only while the Pi is online: an old report may be badly out of date, so the UI
     // says "Storage unavailable" instead of showing stale numbers
-    storage: !saved && isOnline(device, now) ? device.storage || null : null,
+    storage: !saved && isOnline(device, now) && device.storage ? withMediaTotal(device.storage, device.media) : null,
     orientation: device.orientation || 'landscape',
     reportedOrientation: device.reportedOrientation || null,
     imageDurations: device.imageDurations || {},
     method: 'cloud',
   };
+}
+
+/** Storage plus the media folder's total, from the file list the Pi reports on every sync. */
+function withMediaTotal(storage, media) {
+  const files = Array.isArray(media) ? media : [];
+  const mediaBytes = files.reduce((sum, m) => sum + (Number.isSafeInteger(m?.size) && m.size >= 0 ? m.size : 0), 0);
+  return { ...storage, mediaBytes, mediaCount: files.length };
 }
 
 export function hasCapability(device, name) {

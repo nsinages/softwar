@@ -20,6 +20,13 @@ export function formatGB(bytes) {
   return `${(Math.round((bytes / GB) * 10) / 10).toFixed(1)} GB`;
 }
 
+const MB = 1024 ** 2;
+
+/** Media total: "19 MB" below 1 GB (moves with every upload), "1.50 GB" above. */
+function formatMedia(bytes) {
+  return bytes < GB ? `${Math.round(bytes / MB)} MB` : `${(bytes / GB).toFixed(2)} GB`;
+}
+
 /**
  * Storage view for a device, or { available: false } when there is nothing trustworthy to show:
  * the Pi is offline, sent no report, or the numbers are inconsistent. Never a fake zero.
@@ -47,12 +54,30 @@ export function storageView(storage, online) {
     percent,
     label: `${formatGB(used)} / ${formatGB(totalBytes)}`,
     percentLabel: `${percent.toFixed(1)}% used`,
+    // The OS takes ~5 GB, so uploads of a few MB never move the 0.1 GB disk figure: the media
+    // folder's own total (from the Pi's file list) is what visibly changes on upload/delete.
+    mediaLabel: validBytes(storage.mediaBytes) && validBytes(storage.mediaCount)
+      ? `Media: ${formatMedia(storage.mediaBytes)} · ${storage.mediaCount} file${storage.mediaCount === 1 ? '' : 's'}`
+      : null,
   };
 }
 
 /** The storage report to show: a live status check (fresher) wins over the device list. */
 export function deviceStorage(device, statusEntry) {
   return statusEntry?.data?.storage || device?.storage || null;
+}
+
+/**
+ * Name to show for a display. For account (cloud) displays `deviceId` holds the Pi's Linux
+ * username (often the same "ns" on every Pi; lanUpload/localHealth match on it), so the
+ * customer's display name wins. Browser-saved displays keep "<Pi name> (<nickname>)".
+ */
+export function deviceName(device) {
+  if (!device) return '';
+  if (device.cloud) return device.nickName || device.hostname || device.deviceId || '';
+  return device.nickName && device.nickName !== device.deviceId
+    ? `${device.deviceId} (${device.nickName})`
+    : device.deviceId || device.nickName || '';
 }
 
 export const orientationOf = (device) => (device?.orientation === 'portrait' ? 'portrait' : 'landscape');

@@ -30,6 +30,7 @@ import { useWakeLock } from '../hooks/useWakeLock';
 import UploadPanel from '../components/UploadPanel';
 import TransferStatus from '../components/TransferStatus';
 import { isActive } from '../utils/transferFormat';
+import { deviceName } from '../utils/deviceDisplay';
 import RecentTransfers from '../components/RecentTransfers';
 import StatusBadge from '../components/StatusBadge';
 
@@ -595,14 +596,9 @@ export default function Upload() {
                           <div style={{ flex: 1, minWidth: 0 }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                               <span style={{ fontWeight: 'var(--weight-semibold)', fontSize: 'var(--text-sm)', color: 'var(--text-primary)' }}>
-                                {c.deviceId}
+                                {deviceName(c)}
                               </span>
                               <span className="ip-chip" style={{ fontSize: '11px' }}>{c.ip}</span>
-                              {c.nickName && (
-                                <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
-                                  ({c.nickName})
-                                </span>
-                              )}
                             </div>
                             {statusObj.upload && (
                               <div style={{ fontSize: '11px', marginTop: 2, color: statusObj.upload.ready ? 'var(--success)' : 'var(--warning)' }}>
@@ -998,7 +994,7 @@ function TargetRow({ id, state = { status: 'pending', progress: 0 }, onCancel, o
       <div className="xfer-head">
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, flexWrap: 'wrap' }}>
           <span style={{ fontWeight: 'var(--weight-semibold)', color: 'var(--text-primary)', fontSize: 'var(--text-sm)' }}>
-            {device?.nickName || device?.deviceId || 'Removed device'}
+            {deviceName(device) || 'Removed device'}
           </span>
           {device?.ip && !isCloudDevice(device) && <span className="ip-chip" style={{ fontSize: '11px' }}>{device.ip}</span>}
           {isCloudDevice(device) && (state.lan

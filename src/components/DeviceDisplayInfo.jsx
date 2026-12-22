@@ -103,6 +103,9 @@ export function StorageMeter({ storage, online, compact = false }) {
       >
         <div style={{ width: `${Math.min(100, v.percent)}%`, height: '100%', background: color }} />
       </div>
+      {v.mediaLabel && (
+        <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>{v.mediaLabel}</span>
+      )}
     </div>
   );
 }

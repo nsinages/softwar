@@ -981,7 +981,13 @@ test('storage: the Pi own filesystem report, per device, only while online, neve
   const total = Math.round(14.7 * GiB); const used = Math.round(5.2 * GiB); const free = total - used - 700 * 1024 ** 2;
   await pi.sync({ storage: { totalBytes: total, usedBytes: used, freeBytes: free } });
   await pi2.sync({ storage: { totalBytes: 29 * GiB, usedBytes: 3 * GiB, freeBytes: 25 * GiB } });
-  assert.deepEqual((await listed(owner, pi)).storage, { totalBytes: total, usedBytes: used, freeBytes: free });
+  assert.deepEqual((await listed(owner, pi)).storage, { totalBytes: total, usedBytes: used, freeBytes: free, mediaBytes: 0, mediaCount: 0 });
+  // Media total follows the file list the Pi reports, so a small upload is visible
+  await pi.sync({ storage: { totalBytes: total, usedBytes: used, freeBytes: free },
+    media: [{ name: 'a.jpg', size: 12 * 1024 ** 2, type: 'image' }, { name: 'b.mp4', size: 7 * 1024 ** 2, type: 'video' }] });
+  const withMedia = (await listed(owner, pi)).storage;
+  assert.deepEqual([withMedia.mediaBytes, withMedia.mediaCount], [19 * 1024 ** 2, 2]);
+  await pi.sync({ storage: { totalBytes: total, usedBytes: used, freeBytes: free } });
   assert.equal((await listed(owner, pi2)).storage.totalBytes, 29 * GiB, 'each Pi reports independently');
   const st = await owner.call(device, { query: { deviceId: pi.deviceId, action: 'status' } });
   assert.equal(st.body.data.storage.usedBytes, used);
@@ -991,7 +997,7 @@ test('storage: the Pi own filesystem report, per device, only while online, neve
   await pi.sync({ storage: { totalBytes: 0, usedBytes: 0, freeBytes: 0 } });
   assert.equal((await listed(owner, pi)).storage, null);
   await pi.sync({ storage: { totalBytes: total, usedBytes: total + 1, freeBytes: 5 } });
-  assert.deepEqual((await listed(owner, pi)).storage, { totalBytes: total, usedBytes: null, freeBytes: 5 }, 'impossible used value dropped');
+  assert.deepEqual((await listed(owner, pi)).storage, { totalBytes: total, usedBytes: null, freeBytes: 5, mediaBytes: 0, mediaCount: 0 }, 'impossible used value dropped');
   await pi.sync({}); // agent sent no storage at all
   assert.equal((await listed(owner, pi)).storage, null);
 

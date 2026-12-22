@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { Sha256, sha256File } from '../src/utils/sha256.js';
 import { checkMediaFile, safeMediaName, contentMatches, mediaTypeOf } from '../shared/mediaTypes.js';
-import { storageView, formatGB, deviceStorage, orientationOf, orientationStatus } from '../src/utils/deviceDisplay.js';
+import { deviceName, storageView, formatGB, deviceStorage, orientationOf, orientationStatus } from '../src/utils/deviceDisplay.js';
 
 const ref = (b) => crypto.createHash('sha256').update(b).digest('hex');
 
@@ -73,6 +73,29 @@ test('storage view: "used / total", percent, rounding; unavailable instead of fa
   // A live status check wins over the (older) device-list value
   assert.equal(deviceStorage({ storage: { totalBytes: 1 } }, { data: { storage: { totalBytes: 2 } } }).totalBytes, 2);
   assert.equal(deviceStorage({ storage: { totalBytes: 1 } }, undefined).totalBytes, 1);
+});
+
+test('storage view: media line moves with small uploads (the OS dominates the 0.1 GB disk figure)', () => {
+  const GiB = 1024 ** 3;
+  const MiB = 1024 ** 2;
+  const base = { totalBytes: 14 * GiB, usedBytes: Math.round(5.19 * GiB), freeBytes: 8 * GiB };
+  const a = storageView({ ...base, mediaBytes: 19 * MiB, mediaCount: 12 }, true);
+  const b = storageView({ ...base, mediaBytes: 31 * MiB, mediaCount: 13 }, true);
+  assert.equal(a.label, b.label); // the disk figure alone cannot show a 12 MB upload
+  assert.equal(a.mediaLabel, 'Media: 19 MB · 12 files');
+  assert.equal(b.mediaLabel, 'Media: 31 MB · 13 files');
+  assert.equal(storageView({ ...base, mediaBytes: 0, mediaCount: 0 }, true).mediaLabel, 'Media: 0 MB · 0 files');
+  assert.equal(storageView({ ...base, mediaBytes: Math.round(1.5 * GiB), mediaCount: 1 }, true).mediaLabel, 'Media: 1.50 GB · 1 file');
+  assert.equal(storageView(base, true).mediaLabel, null); // no media report: no line
+});
+
+test('device name: account displays show their own name, not the Pi username shared by every Pi', () => {
+  assert.equal(deviceName({ cloud: true, deviceId: 'ns', nickName: 'ns01', hostname: 'ns01' }), 'ns01');
+  assert.equal(deviceName({ cloud: true, deviceId: 'ns', nickName: '', hostname: 'lobby' }), 'lobby');
+  assert.equal(deviceName({ cloud: true, deviceId: 'ns', nickName: 'ns', hostname: 'ns' }), 'ns');
+  assert.equal(deviceName({ deviceId: 'pi4', nickName: 'Lobby' }), 'pi4 (Lobby)');
+  assert.equal(deviceName({ deviceId: 'pi4', nickName: '' }), 'pi4');
+  assert.equal(deviceName(null), '');
 });
 
 test('orientation helpers', () => {
