@@ -987,10 +987,15 @@ test('storage: the Pi own filesystem report, per device, only while online, neve
     media: [{ name: 'a.jpg', size: 12 * 1024 ** 2, type: 'image' }, { name: 'b.mp4', size: 7 * 1024 ** 2, type: 'video' }] });
   const withMedia = (await listed(owner, pi)).storage;
   assert.deepEqual([withMedia.mediaBytes, withMedia.mediaCount], [19 * 1024 ** 2, 2]);
+  // The per-display status check (used after delete/upload) must carry the same media total,
+  // including 0 files after everything is deleted
+  const st1 = await owner.call(device, { query: { deviceId: pi.deviceId, action: 'status' } });
+  assert.deepEqual([st1.body.data.storage.mediaBytes, st1.body.data.storage.mediaCount], [19 * 1024 ** 2, 2]);
   await pi.sync({ storage: { totalBytes: total, usedBytes: used, freeBytes: free } });
   assert.equal((await listed(owner, pi2)).storage.totalBytes, 29 * GiB, 'each Pi reports independently');
   const st = await owner.call(device, { query: { deviceId: pi.deviceId, action: 'status' } });
   assert.equal(st.body.data.storage.usedBytes, used);
+  assert.deepEqual([st.body.data.storage.mediaBytes, st.body.data.storage.mediaCount], [0, 0], 'all files deleted: 0 MB, 0 files');
   assert.ok(!JSON.stringify(st.body).includes('/home/'), 'no filesystem paths exposed');
 
   // Invalid reports are dropped, not stored as zeros

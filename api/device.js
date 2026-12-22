@@ -9,7 +9,7 @@
 //
 // Uploads use /api/transfer (checksums, cancel/retry, relay copy deleted after delivery).
 import {
-  send, handleError, httpError, readJsonBody, requireSameOrigin, isOnline, MEDIA_NAME_RX, ONLINE_WINDOW_MS,
+  send, handleError, httpError, readJsonBody, requireSameOrigin, isOnline, MEDIA_NAME_RX, ONLINE_WINDOW_MS, withMediaTotal,
 } from './_lib/cloud.js';
 import { withCustomer, requireOwnedDevice } from './_lib/auth.js';
 
@@ -35,7 +35,7 @@ function statusAction(device, now = Date.now()) {
       agent_version: device.agentVersion,
       agent_protocol: device.protocol || 1,
       capabilities: device.capabilities || [],
-      storage: online ? device.storage || null : null,
+      storage: online && device.storage ? withMediaTotal(device.storage, device.media) : null,
       orientation: device.orientation || 'landscape',
       reported_orientation: device.reportedOrientation || null,
     },

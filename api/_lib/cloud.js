@@ -266,7 +266,7 @@ export function publicView(device, now = Date.now()) {
 }
 
 /** Storage plus the media folder's total, from the file list the Pi reports on every sync. */
-function withMediaTotal(storage, media) {
+export function withMediaTotal(storage, media) {
   const files = Array.isArray(media) ? media : [];
   const mediaBytes = files.reduce((sum, m) => sum + (Number.isSafeInteger(m?.size) && m.size >= 0 ? m.size : 0), 0);
   return { ...storage, mediaBytes, mediaCount: files.length };
