@@ -1025,7 +1025,6 @@ tbody tr:hover {
   /* The bottom tab bar replaces the sidebar */
   .sidebar { display: none; }
   .bottom-nav { display: flex; }
-  .page-body { padding-bottom: calc(var(--bottom-nav-height) + var(--space-6) + env(safe-area-inset-bottom)); }
 
   .upload-layout {
     grid-template-columns: 1fr;
@@ -1455,6 +1454,9 @@ tbody tr:hover {
 
 /* Tables of displays become cards wherever the bottom tab bar is used */
 @media (max-width: 900px) {
+  /* Room for the tab bar, so the end of every page can be scrolled above it (must stay after the padding rules above) */
+  .page-body { padding-bottom: calc(var(--bottom-nav-height) + var(--space-6) + env(safe-area-inset-bottom)); }
+
   .table-container:has(.phone-cards) { border: none; background: none; box-shadow: none; overflow: visible; border-radius: 0; }
   .phone-cards { display: block; min-width: 0; }
   .phone-cards thead { display: none; }
