@@ -22,6 +22,7 @@ import { isCloudDevice, isCloudMode, getP2PConfig } from '../api/cloudApi';
 import { sendFileDirect, retryTransferWithFile, precheckFile } from '../api/transferApi';
 import { findLanRoute, uploadLan } from '../api/lanUpload';
 import { bridgeEligible, openBridgeWindow, closeBridgeWindow, uploadViaBridge } from '../api/lanBridge';
+import { directUploadReady, uploadDirect } from '../api/lanDirect';
 import { p2pAvailable, p2pUnavailableReason, sendFileP2P, closeAllP2P, P2P_TEXT, checkUploadRoute, remoteMethod } from '../api/p2pUpload';
 import { armRemoteUpload } from '../api/webrtcApi';
 import { IMAGE_EXTS, VIDEO_EXTS } from '../../shared/mediaTypes';
@@ -109,7 +110,9 @@ export default function Upload() {
         getPiStatus(c),
         isCloudDevice(c) ? uploadReadiness(c) : null,
       ]);
-      return { id: c.id, status: upload ? { ...res, upload } : res };
+      // Same Wi-Fi and allowed by the browser: files go straight from this page to the display
+      const direct = Boolean(res.lan?.ok && bridgeEligible(c) && await directUploadReady(c));
+      return { id: c.id, status: upload ? { ...res, upload, direct } : res };
     });
 
     const results = await Promise.all(promises);
@@ -124,6 +127,18 @@ export default function Upload() {
   // Check every registered device once when the page opens
   useEffect(() => {
     fetchAllStatuses(getDevices());
+  }, [fetchAllStatuses]);
+
+  // The browser's "access devices on your local network" answer came after the first check: look again
+  useEffect(() => {
+    const again = () => fetchAllStatuses(getDevices());
+    const watched = [];
+    for (const name of ['local-network-access', 'local-network']) {
+      try {
+        navigator.permissions.query({ name }).then((p) => { p.addEventListener('change', again); watched.push(p); }, () => {});
+      } catch { /* this browser has no such permission */ }
+    }
+    return () => watched.forEach((p) => p.removeEventListener('change', again));
   }, [fetchAllStatuses]);
 
   const isUploading = step === STEP.UPLOADING;
@@ -224,8 +239,10 @@ export default function Upload() {
 
   // This browser already checked the display on its Wi-Fi and could not reach it, and the display
   // takes remote uploads: skip the same-Wi-Fi helper (its window would only time out) and connect
-  // directly. WebRTC also uses the same-Wi-Fi path when there is one, so nothing is lost.
-  const lanKnownUnreachable = (device) => p2pAvailable(device) && piStatuses[device.id]?.lan?.ok === false;
+  // directly. Not when both use the same internet connection: then the check most likely failed only
+  // because the browser was not allowed to reach local devices, and the helper is several times
+  // faster than WebRTC.
+  const lanKnownUnreachable = (device) => p2pAvailable(device) && piStatuses[device.id]?.lan?.ok === false && !device.sameNetwork;
 
   async function runRelay(id, device, file, transferId = null) {
     const ac = new AbortController();
@@ -237,6 +254,19 @@ export default function Upload() {
     // Development only (VITE_LAN_DIRECT_UPLOAD): the customer's own Pi on this network gets the
     // file straight from the browser. Not reachable / identity mismatch → normal cloud transfer.
     const skipLan = !transferId && lanKnownUnreachable(device);
+    if (!transferId && piStatuses[device.id]?.direct) {
+      patch(id, { status: 'checking', progress: 0, error: undefined, lan: true, relay: false });
+      const r = await uploadDirect(device, file, {
+        signal: ac.signal,
+        onProgress: (loaded, total) => onRelayUpdate(id, { phase: 'uploading', loaded, total }),
+        onProcessing: () => patch(id, { status: 'confirming' }),
+      });
+      if (!r.unreachable) {
+        delete controllers.current[id];
+        patch(id, { status: r.ok ? 'success' : r.cancelled ? 'cancelled' : 'failed', relay: false, lan: true, savedAs: r.savedAs, error: r.error });
+        return;
+      }
+    }
     if (!transferId && !skipLan && bridgeEligible(device) && !(remoteP2P && lanUnreachable.current.has(device.id))) {
       patch(id, { status: 'checking', progress: 0, error: undefined, lan: true, relay: false });
       const r = await runBridge(id, device, file, ac);
@@ -307,6 +337,7 @@ export default function Upload() {
   // https site → display on this Wi-Fi through the display's helper window (see lanBridge.js)
   async function runBridge(id, device, file, ac) {
     const r = await uploadViaBridge(bridgeWin.current, device, file, {
+      ...(p2pAvailable(device) && { readyTimeout: 7000 }), // there is another way: do not wait long
       signal: ac.signal,
       onProgress: (loaded, total) => onRelayUpdate(id, { phase: 'uploading', loaded, total }),
       onProcessing: () => patch(id, { status: 'confirming' }),
@@ -320,7 +351,7 @@ export default function Upload() {
   function openBridgeFor(ids, devices) {
     if (!ids.some(id => {
       const d = devices.find(c => c.id === id);
-      return bridgeEligible(d) && !lanKnownUnreachable(d);
+      return bridgeEligible(d) && !lanKnownUnreachable(d) && !piStatuses[id]?.direct;
     })) return true;
     bridgeWin.current = openBridgeWindow();
     if (!bridgeWin.current) {
@@ -603,7 +634,9 @@ export default function Upload() {
                             {statusObj.upload && (
                               <div style={{ fontSize: '11px', marginTop: 2, color: statusObj.upload.ready ? 'var(--success)' : 'var(--warning)' }}>
                                 {statusObj.upload.ready
-                                  ? (statusObj.upload.bridge && statusObj.upload.p2p ? 'Ready: direct upload on the same Wi-Fi or from any network'
+                                  ? (statusObj.direct ? 'Ready: fast upload on this Wi-Fi'
+                                    : c.sameNetwork && statusObj.lan?.ok === false ? 'Same Wi-Fi. For the fastest upload, press Allow when the browser asks to access devices on your local network'
+                                    : statusObj.upload.bridge && statusObj.upload.p2p ? 'Ready: direct upload on the same Wi-Fi or from any network'
                                     : statusObj.upload.bridge ? 'Ready: upload when this device is on the same Wi-Fi as the display'
                                     : statusObj.upload.p2p ? 'Ready: direct upload from any network'
                                     : statusObj.upload.lan ? 'Ready: direct upload on this Wi-Fi' : 'Secure upload ready')
