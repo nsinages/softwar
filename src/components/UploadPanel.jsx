@@ -31,20 +31,19 @@ export default function UploadPanel({ files = [], onFilesChange, disabled = fals
     if (disabled || !list?.length) return;
     const msgs = [];
     const next = [...files];
+    let skipped = 0;
     for (const file of Array.from(list)) {
       if (next.some((f) => sameFile(f, file))) continue;
       const typeError = checkMediaFile(file.name, file.type);
       if (typeError) { msgs.push(`"${file.name}": ${typeError}`); continue; }
-      if (next.length >= MAX_FILES) {
-        msgs.push(`Only ${MAX_FILES} files can be uploaded at once. Extra files were skipped.`);
-        break;
-      }
+      if (next.length >= MAX_FILES) { skipped += 1; continue; }
       const sizeMB = file.size / (1024 * 1024);
       if (sizeMB > warnSizeMB) {
         msgs.push(`"${file.name}" is large (${sizeMB.toFixed(0)} MB). Upload to the Pi might take longer.`);
       }
       next.push(file);
     }
+    if (skipped) msgs.unshift(`You can select up to ${MAX_FILES} photos and videos at once. ${skipped} extra file${skipped === 1 ? ' was' : 's were'} not added: upload ${skipped === 1 ? 'it' : 'them'} next.`);
     setErrors(msgs);
     onFilesChange(next);
   }
@@ -161,7 +160,7 @@ export default function UploadPanel({ files = [], onFilesChange, disabled = fals
           }}
         >
           <span>
-            <strong style={{ color: 'var(--text-primary)' }}>{files.length}</strong> file{files.length !== 1 ? 's' : ''} selected · {totalMB.toFixed(2)} MB
+            <strong style={{ color: 'var(--text-primary)' }}>{files.length}</strong> file{files.length !== 1 ? 's' : ''} selected · {totalMB < 1024 ? `${totalMB.toFixed(2)} MB` : `${(totalMB / 1024).toFixed(2)} GB`}
             {' '}(max {MAX_FILES})
           </span>
           <button
@@ -201,7 +200,7 @@ export default function UploadPanel({ files = [], onFilesChange, disabled = fals
           Click to browse or drag &amp; drop media here
         </p>
         <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
-          Select up to {MAX_FILES} photos or videos at once · JPG, PNG, GIF, WEBP, MP4, M4V, WEBM, MOV
+          Select up to {MAX_FILES} photos or videos at once, any size · JPG, PNG, GIF, WEBP, MP4, M4V, WEBM, MOV
         </p>
       </div>
       {input}

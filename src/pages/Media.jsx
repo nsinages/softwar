@@ -25,7 +25,7 @@ import { armRemoteUpload } from '../api/webrtcApi';
 import ConfirmModal from '../components/ConfirmModal';
 import { isCloudDevice, cloudSetImageDuration } from '../api/cloudApi';
 import StatusBadge from '../components/StatusBadge';
-import { deviceName } from '../utils/deviceDisplay';
+import { deviceName, initialDeviceId } from '../utils/deviceDisplay';
 
 // Display on another network: the same-Wi-Fi try can wait for its timeout, so the remote way starts
 // after this long when no same-Wi-Fi picture has arrived yet.
@@ -60,9 +60,8 @@ export default function Media() {
   const navigate = useNavigate();
   const devices = useMemo(() => getDevices(), []);
 
-  // Preselect device from navigation state
-  const initialDeviceId = location.state?.deviceId || '';
-  const [selectedDeviceId, setSelectedDeviceId] = useState(initialDeviceId);
+  // Preselect the device from navigation state, or the only one there is
+  const [selectedDeviceId, setSelectedDeviceId] = useState(() => initialDeviceId(devices, location.state?.deviceId));
 
   const selectedDevice = devices.find(d => d.id === selectedDeviceId) || null;
 

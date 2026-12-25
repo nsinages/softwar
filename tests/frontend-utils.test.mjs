@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { Sha256, sha256File } from '../src/utils/sha256.js';
 import { checkMediaFile, safeMediaName, contentMatches, mediaTypeOf } from '../shared/mediaTypes.js';
-import { deviceName, storageView, formatGB, deviceStorage, orientationOf, orientationStatus } from '../src/utils/deviceDisplay.js';
+import { deviceName, storageView, formatGB, deviceStorage, orientationOf, orientationStatus, initialDeviceId } from '../src/utils/deviceDisplay.js';
 
 const ref = (b) => crypto.createHash('sha256').update(b).digest('hex');
 
@@ -28,6 +28,13 @@ test('sha256File: streaming path (> 32 MB) and WebCrypto path agree with Node', 
   assert.equal(await sha256File(new Blob([small])), ref(small));
   const ac = new AbortController(); ac.abort();
   await assert.rejects(sha256File(new Blob([big]), { signal: ac.signal }), { name: 'AbortError' });
+});
+
+test('the only display is chosen by itself; with several, none is', () => {
+  assert.equal(initialDeviceId([{ id: 'a' }]), 'a');
+  assert.equal(initialDeviceId([{ id: 'a' }, { id: 'b' }]), '');
+  assert.equal(initialDeviceId([{ id: 'a' }, { id: 'b' }], 'b'), 'b');
+  assert.equal(initialDeviceId([]), '');
 });
 
 test('media checks: extensions, MIME, safe names, magic bytes', () => {

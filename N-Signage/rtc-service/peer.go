@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unicode"
@@ -58,6 +59,7 @@ type transfer struct {
 	seq       uint32
 	finishing bool // END received; verifying / forwarding to the media API
 	cancel    context.CancelFunc
+	ingest    bool // the media API takes the file over by name
 	started   time.Time
 	discarded sync.Once
 	// striped (lanes): DATA frame seq is the frame index, placed at seq × per; any order, any lane
@@ -199,7 +201,7 @@ func (p *peer) answered() {
 		if left < time.Second {
 			left = time.Second
 		}
-		p.after("lifetime", left, func() { p.closeWhenIdle("session-expired") })
+		p.after("lifetime", left, func() { p.closeWhenDone("session-expired") })
 	}
 }
 
@@ -239,6 +241,19 @@ func (p *peer) closeWhenIdle(reason string) {
 	p.sendCtrl(0, map[string]any{"t": "bye", "reason": reason})
 	p.drain()
 	p.close(reason, false)
+}
+
+// closeWhenDone (session lifetime) lets the file on its way finish: a large one may take longer than
+// the session. A transfer that stops moving is still ended by the idle timer.
+func (p *peer) closeWhenDone(reason string) {
+	p.mu.Lock()
+	busy := p.cur != nil
+	p.mu.Unlock()
+	if busy {
+		p.after("lifetime", 5*time.Second, func() { p.closeWhenDone(reason) })
+		return
+	}
+	p.closeWhenIdle(reason)
 }
 
 func (p *peer) onDataChannel(dc *webrtc.DataChannel) {
@@ -481,8 +496,17 @@ func (p *peer) onFileStart(xfer uint32, m map[string]any) {
 		p.sendCtrl(xfer, reject("protocol"))
 		return
 	}
-	// the temp copy and the media API's own copy exist at the same time
-	if free, err := p.s.freeFn(p.s.cfg.mediaDir); err == nil && uint64(2*size+storageMargin) > free {
+	// YouTube links go through /api/upload, which checks them
+	ingest := !strings.HasSuffix(strings.ToLower(name), ".yt") && canIngest(p.s.cfg.apiURL)
+	need := size
+	if !ingest {
+		if size > oldAPIMax {
+			p.sendCtrl(xfer, reject("too-large"))
+			return
+		}
+		need = 2 * size // the temp copy and the media API's own copy exist at the same time
+	}
+	if free, err := p.s.freeFn(p.s.cfg.mediaDir); err == nil && uint64(need+storageMargin) > free {
 		p.sendCtrl(xfer, reject("insufficient-storage"))
 		return
 	}
@@ -492,7 +516,7 @@ func (p *peer) onFileStart(xfer uint32, m map[string]any) {
 		p.sendCtrl(xfer, map[string]any{"t": "file-reject", "reason": "processing-failed", "message": "The display could not create a temporary file."})
 		return
 	}
-	tr := &transfer{xfer: xfer, name: name, mime: mime, sha: sum, size: size, file: f, path: f.Name(), h: sha256.New(), started: time.Now()}
+	tr := &transfer{xfer: xfer, name: name, mime: mime, sha: sum, size: size, file: f, path: f.Name(), h: sha256.New(), ingest: ingest, started: time.Now()}
 	if striped, _ := m["striped"].(bool); striped {
 		p.mu.Lock()
 		tr.per = int64(p.maxFrame - dataOverhead)
@@ -670,41 +694,55 @@ func (p *peer) finishFile(tr *transfer) {
 		p.fail(tr, "size-mismatch", "")
 		return
 	}
-	p.sendCtrl(tr.xfer, map[string]any{"t": "status", "phase": "verifying"})
-	if tr.striped { // frames arrived out of order: hash the stored file
-		if _, err := tr.file.Seek(0, io.SeekStart); err != nil {
-			p.fail(tr, "processing-failed", "The display could not read the file back.")
-			return
-		}
-		if _, err := io.Copy(tr.h, tr.file); err != nil {
-			p.fail(tr, "processing-failed", "The display could not read the file back.")
-			return
-		}
-	}
-	got := hex.EncodeToString(tr.h.Sum(nil))
-	if got != tr.sha {
-		p.fail(tr, "checksum-mismatch", "")
-		return
-	}
-	if err := tr.file.Sync(); err != nil {
-		p.fail(tr, "processing-failed", "The display could not store the file.")
-		return
-	}
-	_ = tr.file.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	p.mu.Lock()
 	tr.finishing, tr.cancel = true, cancel
 	p.mu.Unlock()
 	p.stopTimer("idle")
-	go p.forward(ctx, tr, got)
+	go p.forward(ctx, tr)
 }
 
-// forward hands the verified file to the Pi's media API and reports the result to the browser.
-func (p *peer) forward(ctx context.Context, tr *transfer, sum string) {
+// verify checks the stored file's SHA-256 and flushes it to the card; returns a reason when it fails.
+func verify(ctx context.Context, tr *transfer) (sum, reason, message string) {
+	if tr.striped { // frames arrived out of order: hash the stored file
+		if _, err := tr.file.Seek(0, io.SeekStart); err != nil {
+			return "", "processing-failed", "The display could not read the file back."
+		}
+		buf := make([]byte, 1024*1024)
+		for {
+			n, err := tr.file.Read(buf)
+			tr.h.Write(buf[:n])
+			if ctx.Err() != nil {
+				return "", "cancelled", ""
+			}
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			if err != nil {
+				return "", "processing-failed", "The display could not read the file back."
+			}
+		}
+	}
+	sum = hex.EncodeToString(tr.h.Sum(nil))
+	if sum != tr.sha {
+		return "", "checksum-mismatch", ""
+	}
+	if err := tr.file.Sync(); err != nil {
+		return "", "processing-failed", "The display could not store the file."
+	}
+	_ = tr.file.Close()
+	return sum, "", ""
+}
+
+// forward verifies the complete file, hands it to the Pi's media API and reports the result to the
+// browser. It runs beside the receive loop, so pings are answered while a large file is read back.
+func (p *peer) forward(ctx context.Context, tr *transfer) {
 	defer tr.cancel()
-	p.sendCtrl(tr.xfer, map[string]any{"t": "status", "phase": "processing"})
+	var phase atomic.Value
+	phase.Store("verifying")
+	p.sendCtrl(tr.xfer, map[string]any{"t": "status", "phase": "verifying"})
 	stop := make(chan struct{})
-	go func() { // video conversion can take minutes on a Pi 3B+
+	go func() { // reading back a large file and video conversion can take minutes on a Pi 3B+
 		t := time.NewTicker(statusEvery)
 		defer t.Stop()
 		for {
@@ -712,11 +750,21 @@ func (p *peer) forward(ctx context.Context, tr *transfer, sum string) {
 			case <-stop:
 				return
 			case <-t.C:
-				p.sendCtrl(tr.xfer, map[string]any{"t": "status", "phase": "processing"})
+				p.sendCtrl(tr.xfer, map[string]any{"t": "status", "phase": phase.Load()})
 			}
 		}
 	}()
-	savedAs, reason, message := uploadToMediaAPI(ctx, p.s.cfg.apiURL, tr.path, tr.name, tr.mime, tr.size)
+	var savedAs string
+	sum, reason, message := verify(ctx, tr)
+	if reason == "" {
+		phase.Store("processing")
+		p.sendCtrl(tr.xfer, map[string]any{"t": "status", "phase": "processing"})
+		if tr.ingest {
+			savedAs, reason, message = ingestToMediaAPI(ctx, p.s.cfg.apiURL, tr.path, tr.name)
+		} else {
+			savedAs, reason, message = uploadToMediaAPI(ctx, p.s.cfg.apiURL, tr.path, tr.name, tr.mime, tr.size)
+		}
+	}
 	close(stop)
 	if ctx.Err() != nil && reason != "" {
 		reason, message = "cancelled", ""

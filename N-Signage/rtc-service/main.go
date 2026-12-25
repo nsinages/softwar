@@ -34,13 +34,14 @@ import (
 )
 
 const (
-	version       = "1.0.6"
+	version       = "1.0.7"
 	protocolV     = 1
 	serviceName   = "n-signage-rtc"
 	channelLabel  = "ns-upload-1"
 	maxPeers      = 2
 	pollWaitS     = 8
-	maxFileBytes  = 500*1024*1024 - 1024*1024 // Flask MAX_CONTENT_LENGTH 500 MiB incl. multipart overhead
+	maxFileBytes  = 1<<53 - 1                 // no limit (largest exact JSON number): free space decides
+	oldAPIMax     = 500*1024*1024 - 1024*1024 // a media API without /lan-ingest: 500 MiB incl. multipart overhead
 	defaultWindow = 4 * 1024 * 1024
 )
 

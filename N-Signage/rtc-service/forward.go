@@ -4,6 +4,9 @@ package main
 // field "file" (contract §6.5 step 5). Never any other URL, method or host: this service is not a
 // proxy. The body has an exact Content-Length (no chunked encoding), streamed from the temp file.
 //
+// A media API with /lan-ingest (app.py of the "unlimited" update) is told the temp file's name instead
+// and MOVES it into the media folder: no second copy, no size limit.
+//
 // Accepted replies (2xx JSON), because Pi images differ:
 //   REV4 app.py           {"saved": "<name>", "converted": bool}       (ffmpeg may convert a video first)
 //   repo N-Signage/app    {"success": true, "filename": "<name>"}
@@ -20,14 +23,16 @@ import (
 	"net/http"
 	"net/textproto"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"syscall"
 	"time"
 )
 
-// The REV4 API converts non-H.264 video with ffmpeg for up to 900 s before it answers.
-const apiTimeout = 960 * time.Second
+// The API converts non-H.264 video with ffmpeg before it answers: hours for a very long video
+// (app.py has its own, shorter limit).
+const apiTimeout = 12 * time.Hour
 
 var savedNameRx = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._ ()-]{0,219}$`)
 
@@ -42,6 +47,36 @@ var apiClient = &http.Client{
 }
 
 func quoteName(s string) string { return strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) }
+
+// canIngest: does this Pi's media API take finished files over by name (GET <api>/lan-ingest)?
+func canIngest(apiURL string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL+"/lan-ingest", nil)
+	if err != nil {
+		return false
+	}
+	res, err := apiClient.Do(req)
+	if err != nil {
+		return false
+	}
+	defer res.Body.Close()
+	var j struct {
+		Ingest bool `json:"ingest"`
+	}
+	return res.StatusCode == http.StatusOK && json.NewDecoder(io.LimitReader(res.Body, 1024)).Decode(&j) == nil && j.Ingest
+}
+
+// ingestToMediaAPI hands the verified temp file over by name; same results as uploadToMediaAPI.
+func ingestToMediaAPI(ctx context.Context, apiURL, path, name string) (savedAs, reason, message string) {
+	body, _ := json.Marshal(map[string]string{"part": filepath.Base(path), "name": name})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, apiURL+"/lan-ingest", bytes.NewReader(body))
+	if err != nil {
+		return "", "processing-failed", ""
+	}
+	req.Header.Set("Content-Type", "application/json")
+	return askMediaAPI(ctx, req)
+}
 
 // uploadToMediaAPI returns the saved name, or a contract reason code (+ customer message).
 func uploadToMediaAPI(ctx context.Context, apiURL, path, name, mime string, size int64) (savedAs, reason, message string) {
@@ -70,6 +105,11 @@ func uploadToMediaAPI(ctx context.Context, apiURL, path, name, mime string, size
 	}
 	req.ContentLength = int64(head.Len()) + size + int64(tail.Len())
 	req.Header.Set("Content-Type", mw.FormDataContentType())
+	return askMediaAPI(ctx, req)
+}
+
+// askMediaAPI sends the request and reads the API's answer.
+func askMediaAPI(ctx context.Context, req *http.Request) (savedAs, reason, message string) {
 	req.Header.Set("User-Agent", serviceName+"/"+version)
 
 	res, err := apiClient.Do(req)

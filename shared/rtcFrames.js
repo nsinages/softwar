@@ -43,10 +43,11 @@ export const MAX_CTRL_JSON = 20480;
 
 const MiB = 1024 * 1024;
 /**
- * The Pi's Flask API refuses requests over 500 MiB (config.MAX_CONTENT_LENGTH). The REV5 service
- * forwards each file as ONE multipart request, so 1 MiB is kept for multipart overhead.
+ * No size limit on the website: the display's free storage decides (it refuses the file with
+ * 'insufficient-storage'). A display with older software (service up to 1.0.6) announces its own
+ * 499 MB limit as maxFileBytes in its HELLO.
  */
-export const MAX_FILE_BYTES = 500 * MiB - MiB;
+export const MAX_FILE_BYTES = Number.MAX_SAFE_INTEGER;
 
 // Flow control defaults (the Pi's HELLO / file-accept may lower the window)
 export const BUFFER_HIGH = 1 * MiB;          // stop queueing while dc.bufferedAmount is above this

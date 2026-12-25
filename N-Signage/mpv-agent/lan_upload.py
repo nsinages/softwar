@@ -23,6 +23,11 @@ unfreeze). The website calls it directly (Local Network Access) or through this 
 Delete (/lan-delete): the website's Media page deletes one or many files at once, straight on this
 Pi, instead of waiting for the cloud agent's next sync. POST {"deviceId", "files": [names]}.
 
+Large files: the page sends a file in parts of 8 MB (/lan-part, then /lan-part-finish), so the
+browser never holds the whole file in memory and there is no size limit but the display's free
+space. A dropped connection continues at the part where it stopped. Needs app.py with
+NSIGNAGE_STORE; with an older app.py the page sends the file in one /api/upload request as before.
+
 Safety:
   - Files are accepted ONLY from the window that opened this page, and ONLY when that window's
     origin is one of ALLOWED_ORIGINS (checked on every message).
@@ -44,6 +49,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import threading
 import time
@@ -70,6 +76,11 @@ VIDEO_EXT = {'.mp4', '.m4v', '.mov', '.mkv', '.webm', '.avi'}
 IMAGE_EXT = {'.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp'}
 # What can be frozen: images, videos the player plays, and YouTube links (their downloaded video).
 MEDIA_EXT = IMAGE_EXT | VIDEO_EXT | {'.yt'}
+PART_BYTES = 8 * 1024 * 1024         # one part of an upload (kept in memory while it arrives)
+PART_KEEP_S = 6 * 3600              # an upload that stopped for longer is thrown away
+STORAGE_MARGIN = 64 * 1024 * 1024   # always left free on the card
+PART_ID_RX = re.compile(r'^[0-9a-z]{16,40}$')
+_part_lock = threading.Lock()
 MAX_DELETE = 500                    # files per /lan-delete request
 FREEZE_EXT = IMAGE_EXT | {'.mp4', '.mkv', '.mov', '.avi', '.webm', '.yt'}
 _thumb_lock = threading.Lock()      # one ffmpeg at a time: the Pi is also playing video
@@ -86,7 +97,7 @@ PAGE = r"""<!doctype html>
  .bar i{display:block;height:100%;width:0;background:#f47721;transition:width .2s}
  .ok{color:#14532d}.err{color:#991b1b} small{color:#778}
 </style></head>
-<body data-device="__DEVICE__" data-allowed="__ALLOWED__">
+<body data-device="__DEVICE__" data-allowed="__ALLOWED__" data-part="__PART__">
 <div class="card">
  <h1>N-Signage: sending to this display</h1>
  <p id="msg">Connecting to the N-Signage website...</p>
@@ -118,11 +129,111 @@ PAGE = r"""<!doctype html>
     h.send();
   }
 
+  // The file goes in parts, each read from disk just before it is sent: any size works, also on a
+  // phone. A part that fails is sent again (the display says where to continue).
+  var PART = Number(document.body.dataset.part) || 0, cancelled = false;
+  function uploadParts(id, file) {
+    var off = 0, fails = 0, startedAt = Date.now();
+    var key = Array.prototype.map.call(crypto.getRandomValues(new Uint8Array(12)), function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+    var query = '?id=' + key + '&size=' + file.size + '&name=' + encodeURIComponent(file.name);
+    var fail = function (text) {
+      say('Upload failed: ' + text, 'err');
+      tell({ type: 'ns-lan-result', id: id, ok: false, error: text });
+      drop();
+    };
+    var drop = function () { try { navigator.sendBeacon('/lan-part-cancel' + query); } catch (e) {} };
+    var progress = function (n) {
+      bar.style.width = Math.round(n / file.size * 100) + '%';
+      tell({ type: 'ns-lan-progress', id: id, loaded: n, total: file.size });
+    };
+    var lost = function () {
+      if (cancelled) return;
+      fails++;
+      if (fails > (off ? 20 : 3)) {
+        var pct = Math.round(off / file.size * 100), secs = Math.round((Date.now() - startedAt) / 1000);
+        fail(off === 0
+          ? 'The upload could not start (0% sent after ' + secs + ' s). Check this computer is on the same network as the display; '
+            + 'if it is, antivirus web protection, a VPN / proxy or a browser extension may be blocking it.'
+          : 'Connection to the display was lost at ' + pct + '% (after ' + secs + ' s). The Wi-Fi / network dropped: '
+            + 'move closer to the router, or use the same Wi-Fi as the display, and try again.');
+        return;
+      }
+      say('Connection interrupted. Continuing "' + file.name + '"...');
+      setTimeout(next, Math.min(1000 * fails, 5000));
+    };
+    var parse = function (x) { try { return JSON.parse(x.responseText || '{}') || {}; } catch (e) { return {}; } };
+    function next() {
+      if (cancelled) return;
+      if (off >= file.size) { finish(); return; }
+      file.slice(off, off + PART).arrayBuffer().then(function (buf) {
+        if (cancelled) return;
+        say('Uploading "' + file.name + '"...');
+        xhr = new XMLHttpRequest();
+        xhr.open('POST', '/lan-part' + query + '&offset=' + off);
+        xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+        xhr.timeout = 180000;
+        var at = off;
+        xhr.upload.onprogress = function (e) { progress(Math.min(file.size, at + e.loaded)); };
+        xhr.onload = function () {
+          var body = parse(xhr);
+          if ((xhr.status === 200 || xhr.status === 409) && typeof body.received === 'number') {
+            if (body.received > at) fails = 0;
+            else if (++fails > 20) { fail('The display did not accept the file.'); return; }
+            off = body.received;
+            progress(off);
+            next();
+          } else if (xhr.status >= 400 && xhr.status < 500 || xhr.status === 507) {
+            fail('The display could not save the file: ' + (body.error || 'HTTP ' + xhr.status) + '.');
+          } else lost();
+        };
+        xhr.onerror = xhr.ontimeout = lost;
+        xhr.send(buf);
+      }, function () { fail('The browser could not read "' + file.name + '". Choose the file again and retry.'); });
+    }
+    function finish() {
+      say('Uploaded. The display is saving the file (videos may be converted, this can take a while)...');
+      tell({ type: 'ns-lan-processing', id: id });
+      xhr = new XMLHttpRequest();
+      xhr.open('POST', '/lan-part-finish' + query);
+      xhr.onload = function () { saved(id, file, xhr); };
+      xhr.onerror = function () {
+        if (!cancelled) fail('The connection dropped while the display was saving the file. Check its media list before sending again.');
+      };
+      xhr.send();
+    }
+    window.addEventListener('pagehide', function () { if (off < file.size) drop(); });
+    abortParts = function () { cancelled = true; if (xhr) xhr.abort(); drop(); say('Cancelled.', 'err'); };
+    progress(0);
+    next();
+  }
+  var abortParts = null;
+
+  // The display's answer to a finished upload
+  function saved(id, file, xhr) {
+    var body = {};
+    try { body = JSON.parse(xhr.responseText || '{}'); } catch (e) {}
+    if (xhr.status !== 201 || typeof body.saved !== 'string') {
+      var err = (body && body.error) ? body.error : ('the display answered HTTP ' + xhr.status);
+      say('Upload failed: ' + err, 'err');
+      tell({ type: 'ns-lan-result', id: id, ok: false, error: 'The display could not save the file: ' + err + '.' });
+      return;
+    }
+    var finish = function (ok) {
+      if (ok) { bar.style.width = '100%'; say('Saved on the display as "' + body.saved + '".', 'ok'); }
+      else say('The display saved "' + body.saved + '" but it could not be checked.', 'err');
+      tell({ type: 'ns-lan-result', id: id, ok: ok, savedAs: body.saved, converted: Boolean(body.converted),
+             error: ok ? undefined : 'The display saved "' + body.saved + '" but its size could not be checked.' });
+    };
+    if (body.converted) finish(true);          // converted video: size differs from the original by design
+    else verify(body.saved, file.size, finish);
+  }
+
   // Chrome refuses (net::ERR_ACCESS_DENIED) to upload a file from disk that was picked on another
   // site (the website). Read it into memory here first and upload that copy.
   function upload(id, file) {
     if (!(file instanceof Blob) || !file.name) { tell({ type: 'ns-lan-result', id: id, ok: false, error: 'No file received.' }); return; }
     started = true;
+    if (PART && file.size && !/\.yt$/i.test(file.name)) { uploadParts(id, file); return; }
     say('Reading "' + file.name + '"...');
     file.arrayBuffer().then(function (buf) {
       send(id, new File([buf], file.name, { type: file.type || 'application/octet-stream' }));
@@ -150,24 +261,7 @@ PAGE = r"""<!doctype html>
       say('Uploaded. The display is saving the file (videos may be converted, this can take a while)...');
       tell({ type: 'ns-lan-processing', id: id });
     };
-    xhr.onload = function () {
-      var body = {};
-      try { body = JSON.parse(xhr.responseText || '{}'); } catch (e) {}
-      if (xhr.status !== 201 || typeof body.saved !== 'string') {
-        var err = (body && body.error) ? body.error : ('the display answered HTTP ' + xhr.status);
-        say('Upload failed: ' + err, 'err');
-        tell({ type: 'ns-lan-result', id: id, ok: false, error: 'The display could not save the file: ' + err + '.' });
-        return;
-      }
-      var finish = function (ok) {
-        if (ok) { bar.style.width = '100%'; say('Saved on the display as "' + body.saved + '".', 'ok'); }
-        else say('The display saved "' + body.saved + '" but it could not be checked.', 'err');
-        tell({ type: 'ns-lan-result', id: id, ok: ok, savedAs: body.saved, converted: Boolean(body.converted),
-               error: ok ? undefined : 'The display saved "' + body.saved + '" but its size could not be checked.' });
-      };
-      if (body.converted) finish(true);          // converted video: size differs from the original by design
-      else verify(body.saved, file.size, finish);
-    };
+    xhr.onload = function () { saved(id, file, xhr); };
     xhr.onerror = function () {
       // Say where it stopped: at 0% something on this computer blocked it; part way, the network dropped.
       var pct = file.size ? Math.round(sent / file.size * 100) : 0;
@@ -287,6 +381,7 @@ PAGE = r"""<!doctype html>
     else if (m.type === 'ns-lan-file' && !started) wholeFile(m.id, m.name);
     else if (m.type === 'ns-lan-upload' && !started) upload(m.id, m.file);
     else if (m.type === 'ns-lan-freeze' && !started) freeze(m.id, m.op, m.file);
+    else if (m.type === 'ns-lan-cancel' && abortParts) abortParts();
     else if (m.type === 'ns-lan-cancel' && xhr) xhr.abort();
   });
 
@@ -319,8 +414,9 @@ def device_id():
     return value if DEVICE_RX.fullmatch(value or '') else ''
 
 
-def render():
-    return PAGE.replace('__DEVICE__', device_id()).replace('__ALLOWED__', ' '.join(ALLOWED_ORIGINS))
+def render(parts=False):
+    return (PAGE.replace('__DEVICE__', device_id()).replace('__ALLOWED__', ' '.join(ALLOWED_ORIGINS))
+            .replace('__PART__', str(PART_BYTES if parts else 0)))
 
 
 def _make_thumb(src, out, video):
@@ -463,7 +559,95 @@ def delete_request(body):
     return 200, {'ok': True, 'deviceId': me, 'deleted': deleted, 'failed': failed}
 
 
+def _part_path(args):
+    """(path, name, size) of an upload sent in parts, or None when the request is not a valid one."""
+    key, name, size = args.get('id', ''), args.get('name', ''), args.get('size', '')
+    if not PART_ID_RX.fullmatch(key) or not re.fullmatch(r'[1-9][0-9]{0,15}', size):
+        return None
+    return MEDIA_DIR / f'.upload_{key}.part', name, int(size)
+
+
+def receive_part(args, data):
+    """Add one part to an upload. Returns (http status, reply dict); `received` = where to continue."""
+    parsed = _part_path(args)
+    offset = args.get('offset', '')
+    if not parsed or not re.fullmatch(r'[0-9]{1,16}', offset) or not data:
+        return 400, {'error': 'bad request'}
+    path, name, size = parsed
+    offset = int(offset)
+    if Path(name).suffix.lower() not in FREEZE_EXT - {'.yt'}:   # what app.py saves
+        return 400, {'error': 'unsupported file type'}
+    with _part_lock:
+        MEDIA_DIR.mkdir(parents=True, exist_ok=True)
+        have = path.stat().st_size if path.exists() else 0
+        if offset != have:
+            return 409, {'received': have}
+        if offset + len(data) > size:
+            return 400, {'error': 'the file is larger than announced'}
+        if offset == 0:
+            for old in MEDIA_DIR.glob('.upload_*.part'):   # uploads that were given up
+                try:
+                    if time.time() - old.stat().st_mtime > PART_KEEP_S:
+                        old.unlink()
+                except OSError:
+                    pass
+        if size - offset + STORAGE_MARGIN > shutil.disk_usage(MEDIA_DIR).free:
+            path.unlink(missing_ok=True)
+            return 507, {'error': 'not enough free storage on the display. Delete some media and try again'}
+        try:
+            with open(path, 'ab') as fh:
+                fh.write(data)
+        except OSError:                                   # card full: keep only whole parts
+            os.truncate(path, have)
+            return 507, {'error': 'the display could not write the file (storage full?)'}
+    return 200, {'received': offset + len(data)}
+
+
 def register(app):
+    def refused():
+        if not _origin_allowed(request.headers.get('Origin', '')):
+            return jsonify(error='Not allowed from this website.'), 403
+        if not app.config.get('NSIGNAGE_STORE'):
+            abort(404)
+        return None
+
+    @app.post('/lan-part')
+    def lan_part():
+        no = refused()
+        if no:
+            return no
+        if not 0 < (request.content_length or 0) <= PART_BYTES:
+            return jsonify(error='bad request'), 400
+        status, reply = receive_part(request.args, request.get_data(cache=False))
+        return jsonify(reply), status
+
+    @app.post('/lan-part-finish')
+    def lan_part_finish():
+        no = refused()
+        if no:
+            return no
+        parsed = _part_path(request.args)
+        if not parsed:
+            return jsonify(error='bad request'), 400
+        path, name, size = parsed
+        with _part_lock:
+            if not path.is_file() or path.stat().st_size != size:
+                return jsonify(error='the file did not arrive completely'), 409
+            ready = path.with_name(f'.upload_{path.name[8:-5]}_done.part')   # a second finish finds nothing
+            os.replace(path, ready)
+        return app.config['NSIGNAGE_STORE'](str(ready), name)
+
+    @app.post('/lan-part-cancel')
+    def lan_part_cancel():
+        no = refused()
+        if no:
+            return no
+        parsed = _part_path(request.args)
+        if parsed:
+            with _part_lock:
+                parsed[0].unlink(missing_ok=True)
+        return Response(status=204)
+
     @app.get('/lan-thumb/<path:name>')
     def lan_thumb(name):
         path = thumbnail(name)
@@ -505,4 +689,4 @@ def register(app):
 
     @app.get('/lan-upload')
     def lan_upload_page():
-        return Response(render(), mimetype='text/html', headers=HEADERS)
+        return Response(render(parts=bool(app.config.get('NSIGNAGE_STORE'))), mimetype='text/html', headers=HEADERS)

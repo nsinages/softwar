@@ -130,7 +130,7 @@ test('signaling lifecycle: offer → Pi (via sync) → answer → browser → co
   assert.equal(s.state, 'offered');
   assert.equal(s.answerSdp, null);
   assert.ok(s.expiresAt > Date.now() && s.validUntil >= s.expiresAt);
-  assert.equal(s.limits.maxFileBytes, 500 * 1048576 - 1048576);
+  assert.equal(s.limits.maxFileBytes, Number.MAX_SAFE_INTEGER, "no size limit");
   assert.equal(JSON.stringify(o.body).includes('proofNonce'), false, 'the browser never sees the Pi-side nonce');
 
   const delivered = (await pi.sync({ rtc: RTC_READY })).body.rtc.offers;

@@ -53,7 +53,7 @@ export const P2P_TEXT = {
   'session-mismatch': 'Security check failed: the display answered for another connection. Nothing was uploaded.',
   'unsupported-type': 'The display does not accept this file type.',
   'invalid-name': 'The display refused the file name. Rename the file (letters, numbers, spaces, - and _) and try again.',
-  'too-large': `This file is larger than the display accepts (${Math.floor(MAX_FILE_BYTES / 1048576)} MB).`,
+  'too-large': 'This display still has the older software, which accepts files up to 499 MB. Update the display software to send larger files.',
   'insufficient-storage': 'The display does not have enough free storage for this file. Delete some media on the display and try again.',
   'busy': 'The display is busy receiving another file. Try again in a moment.',
   'quota-exceeded': 'This connection has reached its file limit. Press Upload again to continue.',
@@ -325,7 +325,6 @@ export function createP2PUploader(deps = {}) {
     try {
       emit({ phase: 'checking' });
       if (!p2pAvailableWith(d, device)) throw new P2PError(p2pUnavailableReasonWith(d, device));
-      if (file.size > MAX_FILE_BYTES) throw new P2PError('too-large');
       const type = mediaTypeOf(file.name);
       if (!type) throw new P2PError('unsupported-type');
       emit({ phase: 'hashing', loaded: 0, total: file.size });
@@ -333,7 +332,7 @@ export function createP2PUploader(deps = {}) {
       if (signal?.aborted) throw abortError();
       emit({ phase: 'checking' });
       conn = await getConnection(device, { signal });
-      if (file.size > (conn.session.limits?.maxFileBytes || MAX_FILE_BYTES)) throw new P2PError('too-large');
+      if (file.size > Math.min(conn.session.limits?.maxFileBytes || MAX_FILE_BYTES, conn.ch.hello?.maxFileBytes || MAX_FILE_BYTES)) throw new P2PError('too-large');
       if (conn.files >= (conn.session.limits?.maxFiles || Infinity)) {
         closeConn(conn);
         conn = await getConnection(device, { signal });

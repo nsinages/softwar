@@ -92,10 +92,10 @@ const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
  * on media-cancel) and freeze-get / freeze-set (this.frozen).
  */
 export class PiSimulator {
-  constructor(channel, { deviceId, sessionId, proofNonce, freeBytes = 10 * 1024 ** 3, window = 1024 * 1024, ackEvery = 256 * 1024,
+  constructor(channel, { deviceId, sessionId, proofNonce, freeBytes = 10 * 1024 ** 3, maxFileBytes = MAX_FILE_BYTES, window = 1024 * 1024, ackEvery = 256 * 1024,
     maxFrame = MAX_FRAME, existing = [], behaviour = {}, lanes = 1, thumbs = null, media = null, canDelete = false } = {}) {
     // contract §6.6: ack at least every window/2 bytes (otherwise a small window deadlocks)
-    Object.assign(this, { channel, deviceId, sessionId, proofNonce, freeBytes, window, ackEvery: Math.min(ackEvery, Math.floor(window / 2)), maxFrame, behaviour });
+    Object.assign(this, { channel, deviceId, sessionId, proofNonce, freeBytes, maxFileBytes, window, ackEvery: Math.min(ackEvery, Math.floor(window / 2)), maxFrame, behaviour });
     this.helloDone = false;
     this.cur = null;
     this.saved = [];
@@ -153,7 +153,7 @@ export class PiSimulator {
         deviceId: this.behaviour.wrongDeviceId || this.deviceId,
         sessionId: this.behaviour.wrongSession || this.sessionId,
         proof: this.behaviour.badProof ? 'A'.repeat(43) : this.proofNonce,
-        maxFrame: this.maxFrame, maxFileBytes: MAX_FILE_BYTES, freeBytes: this.freeBytes, window: this.window,
+        maxFrame: this.maxFrame, maxFileBytes: this.maxFileBytes, freeBytes: this.freeBytes, window: this.window,
         ...(this.lanes > 1 ? { lanes: this.lanes } : {}),
         ...(this.thumbs ? { thumbs: true } : {}),
         ...(this.media ? { media: true, freeze: true } : {}),
@@ -216,7 +216,7 @@ export class PiSimulator {
       const type = mediaTypeOf(m.name);
       if (this.behaviour.rejectReason) return this.send({ t: 'file-reject', reason: this.behaviour.rejectReason, message: 'simulated' }, xfer);
       if (!type || typeof m.name !== 'string' || m.name.includes('/') || m.name.startsWith('.')) return this.send({ t: 'file-reject', reason: 'unsupported-type' }, xfer);
-      if (!Number.isSafeInteger(m.size) || m.size < 1 || m.size > MAX_FILE_BYTES) return this.send({ t: 'file-reject', reason: 'too-large' }, xfer);
+      if (!Number.isSafeInteger(m.size) || m.size < 1 || m.size > this.maxFileBytes) return this.send({ t: 'file-reject', reason: 'too-large' }, xfer);
       if (m.size > this.freeBytes) return this.send({ t: 'file-reject', reason: 'insufficient-storage' }, xfer);
       if (!/^[a-f0-9]{64}$/.test(String(m.sha256))) return this.send({ t: 'file-reject', reason: 'protocol' }, xfer);
       this.cur = { xfer, name: m.name, size: m.size, sha256: m.sha256, mime: m.mime, chunks: [], received: 0, acked: 0, seq: 0 };

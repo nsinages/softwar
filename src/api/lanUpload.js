@@ -20,7 +20,7 @@
 import axios from 'axios';
 
 const PROBE_TIMEOUT = 1500;
-const UPLOAD_TIMEOUT = 10 * 60 * 1000;
+const UPLOAD_TIMEOUT = 0; // none: a file of any size may take hours
 const VERIFY_TIMEOUT = 10000;
 
 const PRIVATE_IPV4_RX = /^(10\.\d{1,3}|192\.168|172\.(1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}$/;

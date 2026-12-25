@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import {
   encodeCtrl, encodeData, decodeFrame, FrameError, MAX_FRAME, BUFFER_HIGH, HEADER_BYTES, DATA_OVERHEAD, proofInput,
-  negotiateFrame, dataBytesPerFrame, MAX_FILE_BYTES, RTC_CHANNEL_LABEL, RTC_LANE_LABEL,
+  negotiateFrame, dataBytesPerFrame, RTC_CHANNEL_LABEL, RTC_LANE_LABEL,
 } from '../shared/rtcFrames.js';
 import { RtcUploadChannel, RtcTransferError } from '../shared/rtcTransport.js';
 import { createP2PUploader, P2P_TEXT, UNSUPPORTED_TEXT } from '../src/api/p2pUploader.js';
@@ -511,11 +511,16 @@ test('15/16. several displays, even with the SAME private IP, each get their own
   up.closeAll();
 });
 
-test('file limits are checked before connecting', async () => {
-  const w = fakeWorld({ [DEV]: {} });
+test('file size: only an older display has a limit; the type is checked before connecting', async () => {
+  const w = fakeWorld({ [DEV]: { simOpts: { maxFileBytes: 499 * 1024 * 1024 } } });
+  w.deps.fileChecksum = async () => 'a'.repeat(64);
   const up = createP2PUploader(w.deps);
-  const huge = { name: 'big.mp4', size: MAX_FILE_BYTES + 1, type: 'video/mp4' };
-  assert.equal((await up.sendFileP2P(piDevice(DEV), huge)).reason, 'too-large');
+  const huge = { name: 'big.mp4', size: 500 * 1024 * 1024, type: 'video/mp4' };
   assert.equal((await up.sendFileP2P(piDevice(DEV), new File([new Uint8Array(20)], 'notes.txt'))).reason, 'unsupported-type');
   assert.equal(w.peers.length, 0);
+  const r = await up.sendFileP2P(piDevice(DEV), huge);
+  assert.equal(r.reason, 'too-large');
+  assert.match(r.error, /older software/);
+  assert.equal(w.sims[0].saved.length, 0);
+  up.closeAll();
 });

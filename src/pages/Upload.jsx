@@ -27,10 +27,10 @@ import { armRemoteUpload } from '../api/webrtcApi';
 import { IMAGE_EXTS, VIDEO_EXTS } from '../../shared/mediaTypes';
 import { fitImageForDisplay } from '../utils/fitImageForDisplay';
 import { useWakeLock } from '../hooks/useWakeLock';
-import UploadPanel from '../components/UploadPanel';
+import UploadPanel, { MAX_FILES } from '../components/UploadPanel';
 import TransferStatus from '../components/TransferStatus';
 import { isActive } from '../utils/transferFormat';
-import { deviceName } from '../utils/deviceDisplay';
+import { deviceName, initialDeviceId } from '../utils/deviceDisplay';
 import RecentTransfers from '../components/RecentTransfers';
 import StatusBadge from '../components/StatusBadge';
 
@@ -49,7 +49,7 @@ export default function Upload() {
 
   const [searchQ, setSearchQ] = useState('');
   const [selectedDevices, setSelectedDevices] = useState(() => {
-    const pre = location.state?.preselectDeviceId || location.state?.deviceId;
+    const pre = initialDeviceId(getDevices(), location.state?.preselectDeviceId || location.state?.deviceId);
     return pre ? [pre] : [];
   });
   const [selectedFiles, setSelectedFiles] = useState([]);
@@ -645,7 +645,7 @@ export default function Upload() {
                   Select Media Files
                 </h2>
                 <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
-                  Choose one or more images or videos to display (up to 20 at once)
+                  Choose one or more images or videos to display (up to {MAX_FILES} at once, any size)
                 </p>
               </div>
             </div>
@@ -858,7 +858,7 @@ export default function Upload() {
               {[
                 'Search or filter target display units',
                 'Select specific displays or choose "Select All"',
-                'Choose one or more images or videos (up to 20 at once)',
+                'Choose one or more images or videos (up to 20 at once, any size)',
                 'Click Upload to start the transfer (one file and one display at a time)',
                 'Each display adds the file to its playlist once it has saved it',
               ].map((text, idx) => (
