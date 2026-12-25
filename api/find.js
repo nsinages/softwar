@@ -41,7 +41,7 @@ export default async function handler(req, res) {
     }
     const ipFilter = String(req.query?.ip || '').trim();
     if (ipFilter && !IPV4_RX.test(ipFilter)) {
-      send(res, 400, { found: false, reason: 'invalid-ip', error: 'Enter the Raspberry Pi\'s IP address, for example 192.168.1.120.' });
+      send(res, 400, { found: false, reason: 'invalid-ip', error: 'Enter the display\'s IP address, for example 192.168.1.120.' });
       return;
     }
 
@@ -103,7 +103,7 @@ export default async function handler(req, res) {
       durationMs: Date.now() - started,
       log: [
         `Cloud lookup${identifier ? ` for "${identifier}"` : ''} on network ${net.includes(':') ? 'IPv6 /64' : 'IPv4'}`,
-        `${nearby} Pi(s) synced from this network in the last ${NEARBY_WINDOW_MS / 60000} min, ${devices.length} listed`,
+        `${nearby} display(s) synced from this network in the last ${NEARBY_WINDOW_MS / 60000} min, ${devices.length} listed`,
       ],
     });
   } catch (err) {

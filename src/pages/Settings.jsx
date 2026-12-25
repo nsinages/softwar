@@ -10,12 +10,13 @@ import {
   Check,
   AlertTriangle,
   KeyRound,
+  LogOut,
 } from 'lucide-react';
 import { getSettings, saveSettings, clearAllDevices, SETTINGS_LIMITS } from '../data/store';
 import { isCloudMode } from '../api/cloudApi';
 import AccountSettings from '../components/AccountSettings';
 
-export default function Settings({ user }) {
+export default function Settings({ user, onLogout }) {
   const cloud = isCloudMode();
   const [settings, setSettings] = useState(() => getSettings());
   const [saved, setSaved] = useState(false);
@@ -41,7 +42,7 @@ export default function Settings({ user }) {
   function handleResetData() {
     if (
       window.confirm(
-        'Remove ALL devices from this dashboard? Files on the Raspberry Pis are not affected. This cannot be undone.'
+        'Remove ALL devices from this dashboard? Files on the displays are not affected. This cannot be undone.'
       )
     ) {
       clearAllDevices();
@@ -65,6 +66,11 @@ export default function Settings({ user }) {
 
       <div style={{ maxWidth: 640, display: 'flex', flexDirection: 'column', gap: 'var(--space-5)' }}>
         {cloud && user && <AccountSettings user={user} />}
+        {onLogout && (
+          <button type="button" className="btn btn-secondary btn-lg show-phone-flex" onClick={onLogout}>
+            <LogOut size={17} /> Log out
+          </button>
+        )}
 
         {/* Network Settings */}
         <div className="card">
@@ -86,12 +92,12 @@ export default function Settings({ user }) {
                 onChange={e => handleChange('pollInterval', e.target.value)}
               />
               <span className="form-hint">
-                How often the dashboard checks each Raspberry Pi's online status, 5–300 s (Recommended: 30s). Applies after reload.
+                How often the dashboard checks each display's online status, 5–300 s (Recommended: 30s). Applies after reload.
               </span>
             </div>
 
             <div className="form-group">
-              <label className="form-label">Raspberry Pi Flask API Port</label>
+              <label className="form-label">Display API Port</label>
               <input
                 type="number"
                 className="form-input"
@@ -141,7 +147,7 @@ export default function Settings({ user }) {
             </div>
           </div>
           <div className="form-group">
-            <label className="form-label">Pi API Key</label>
+            <label className="form-label">Display API Key</label>
             <input
               type="password"
               className="form-input"
@@ -149,11 +155,11 @@ export default function Settings({ user }) {
               value={settings.apiKey}
               autoComplete="off"
               maxLength={256}
-              placeholder="Leave empty if the Pis have no key configured"
+              placeholder="Leave empty if the displays have no key configured"
               onChange={e => handleChange('apiKey', e.target.value)}
             />
             <span className="form-hint">
-              Must match NSIGNAGE_API_KEY on each Raspberry Pi. Required to upload or delete media when a key is set on the Pi. Stored only in this browser.
+              Must match NSIGNAGE_API_KEY on each display. Required to upload or delete media when a key is set on the display. Stored only in this browser.
             </span>
           </div>
         </div>
@@ -171,8 +177,8 @@ export default function Settings({ user }) {
               ['Platform', 'N-Signage Digital Signage System'],
               ['Version', '3.4.1 '],
               ['Architecture', 'Decentralized Edge Nodes + Central Management Console'],
-              ['Communication Protocol', cloud ? 'Direct to the display, end-to-end encrypted (no cloud copy). Media is stored only on the Raspberry Pi.' : 'Direct REST API over LAN / Wi-Fi'],
-              ['Device Storage', cloud ? 'Customer account (cloud) + Raspberry Pi FS' : 'Client-side LocalStorage + Raspberry Pi FS'],
+              ['Communication Protocol', cloud ? 'Direct to the display, end-to-end encrypted (no cloud copy). Media is stored only on the display.' : 'Direct REST API over LAN / Wi-Fi'],
+              ['Device Storage', cloud ? 'Customer account (cloud) + display storage' : 'Client-side LocalStorage + display storage'],
             ].map(([label, value]) => (
               <div
                 key={label}
@@ -205,7 +211,7 @@ export default function Settings({ user }) {
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
               <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-                Remove every registered device from this dashboard (stored in this browser). The Raspberry Pis and their media files are not affected.
+                Remove every registered device from this dashboard (stored in this browser). The displays and their media files are not affected.
               </p>
               <div>
                 <button

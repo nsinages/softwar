@@ -37,7 +37,7 @@ export default function TransferStatus({ state, onCancel, onRetry }) {
           {state.verified ? (
             <span style={{ color: 'var(--success)', display: 'inline-flex', gap: 4, alignItems: 'center' }}><ShieldCheck size={12} /> Checksum verified by the display</span>
           ) : (
-            <span style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }} title="This display's software can confirm the file was saved but cannot verify its checksum yet. Update the Pi software for verified transfers.">
+            <span style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }} title="This display's software can confirm the file was saved but cannot verify its checksum yet. Update the display software for verified transfers.">
               <Info size={12} /> Saved. Checksum not verified (display software update needed)
             </span>
           )}
@@ -53,7 +53,7 @@ export default function TransferStatus({ state, onCancel, onRetry }) {
       {state.status === 'waiting' && (
         <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>
           The display has not picked up the file yet (it may be offline). It will download it automatically when it
-          reconnects, until the transfer expires. Follow it under <strong>Recent transfers</strong>. This is not a success yet.
+          reconnects, until the transfer expires. It then appears in the <strong>Media Library</strong>. This is not a success yet.
         </div>
       )}
       {state.error && ['failed', 'cancelled'].includes(state.status) && (

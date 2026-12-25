@@ -34,7 +34,7 @@ function BrandPanel() {
       <img src={logo} alt="N-Sinages — Digital Sinage Solution" className="auth-brand-logo" />
       <div className="auth-brand-copy">
         <h2>Every screen, managed from one place.</h2>
-        <p>See which displays are online, add new Raspberry Pi screens and send images and videos to them from anywhere.</p>
+        <p>See which displays are online, add new screens and send images and videos to them from anywhere.</p>
       </div>
       <div className="auth-preview" aria-hidden="true">
         <div className="auth-preview-bar"><span /><span /><span /></div>

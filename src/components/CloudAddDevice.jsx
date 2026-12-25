@@ -27,13 +27,13 @@ const IPV4_RX = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1
 const SAVE_HOSTNAME_RX = /^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$/i; // what a saved record accepts as hostname
 
 const FAILURE_TEXT = {
-  'cloud-not-configured': 'The N-Signage cloud service is not available right now. This is a website problem, not a problem with your Pi. Please contact support.',
+  'cloud-not-configured': 'The N-Signage cloud service is not available right now. This is a website problem, not a problem with your display. Please contact support.',
   'cloud-unreachable': 'Could not reach the N-Signage cloud service. Check this phone or computer\'s internet connection.',
   'cloud-error': 'The N-Signage cloud service returned an error. Please try again.',
   'not-logged-in': 'Your login session ended. Please log in again.',
   'rate-limited': 'Too many searches. Wait a minute and try again.',
   'invalid-identifier': PI_NAME_HINT,
-  'invalid-ip': 'Enter the Raspberry Pi\'s IP address, for example 192.168.1.120.',
+  'invalid-ip': 'Enter the display\'s IP address, for example 192.168.1.120.',
 };
 
 function OnlineStatus({ online }) {
@@ -69,7 +69,7 @@ export default function CloudAddDevice({ onAdded }) {
   async function findIp(e) {
     e?.preventDefault();
     const name = piName.trim();
-    if (!isValidPiName(name)) { setNameError(name ? PI_NAME_HINT : 'Enter the Pi Name, for example ns001.'); return; }
+    if (!isValidPiName(name)) { setNameError(name ? PI_NAME_HINT : 'Enter the Signage Name, for example ns001.'); return; }
     setNameError('');
     const manualIp = manual ? ip.trim() : '';
     if (manual && !IPV4_RX.test(manualIp)) { setIpError('Enter the IP address, for example 192.168.1.120.'); return; }
@@ -143,25 +143,25 @@ export default function CloudAddDevice({ onAdded }) {
     <form onSubmit={findIp} noValidate style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
       <div className="form-row">
         <div className="form-group">
-          <label className="form-label" htmlFor="add-pi-name">Pi Name</label>
+          <label className="form-label" htmlFor="add-pi-name">Signage Name</label>
           <input id="add-pi-name" className="form-input" maxLength={63} placeholder="e.g. ns001" autoCapitalize="none"
             autoCorrect="off" spellCheck={false} required value={piName} aria-invalid={Boolean(nameError)}
             onChange={(e) => { setPiName(e.target.value); setNameError(''); if (phase !== 'searching') { setPhase('idle'); setResult(null); } }} />
           {nameError
             ? <span className="form-error">{nameError}</span>
-            : <span className="form-hint">The Raspberry Pi's username or hostname</span>}
+            : <span className="form-hint">The display's username or hostname</span>}
         </div>
         <div className="form-group">
           <label className="form-label" htmlFor="add-nickname">Nickname (optional)</label>
           <input id="add-nickname" className="form-input" maxLength={64} placeholder="e.g. Main Lobby Display"
             value={nickName} onChange={(e) => setNickName(e.target.value)} />
-          <span className="form-hint">Only a label for you; not used to find the Pi</span>
+          <span className="form-hint">Only a label for you; not used to find the display</span>
         </div>
       </div>
 
       <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>
         <Wifi size={14} style={{ flexShrink: 0, marginTop: 1 }} />
-        <span>Connect this phone or computer to the <strong>same Wi-Fi</strong> as the Raspberry Pi. The Pi must be powered on and online.</span>
+        <span>Connect this phone or computer to the <strong>same Wi-Fi</strong> as the display. The display must be powered on and online.</span>
       </div>
 
       {manual && (
@@ -172,7 +172,7 @@ export default function CloudAddDevice({ onAdded }) {
             onChange={(e) => { setIp(e.target.value); setIpError(''); if (phase !== 'searching') { setPhase('idle'); setResult(null); } }} />
           {ipError
             ? <span className="form-error">{ipError}</span>
-            : <span className="form-hint">The Raspberry Pi's address on your Wi-Fi. It is checked against what the Pi reports.</span>}
+            : <span className="form-hint">The display's address on your Wi-Fi. It is checked against what the display reports.</span>}
         </div>
       )}
 
@@ -191,16 +191,16 @@ export default function CloudAddDevice({ onAdded }) {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
           {devices.length === 1 && devices[0].ownership === 'mine' ? (
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'var(--success)', fontWeight: 'var(--weight-semibold)', fontSize: 'var(--text-sm)' }}>
-              <CheckCircle2 size={17} /> This Raspberry Pi is already in your account. Nothing more to do.
+              <CheckCircle2 size={17} /> This display is already in your account. Nothing more to do.
             </div>
           ) : devices.length === 1 && devices[0].ownership === 'other' ? (
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'var(--warning)', fontWeight: 'var(--weight-semibold)', fontSize: 'var(--text-sm)' }}>
-              <AlertTriangle size={17} /> This Raspberry Pi is registered to another account
+              <AlertTriangle size={17} /> This display is registered to another account
             </div>
           ) : (
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'var(--success)', fontWeight: 'var(--weight-semibold)', fontSize: 'var(--text-sm)' }}>
               <CheckCircle2 size={17} />
-              {devices.length === 1 ? 'Raspberry Pi found' : `${devices.length} Raspberry Pis named "${piName.trim()}" found. Choose yours by hostname.`}
+              {devices.length === 1 ? 'Display found' : `${devices.length} displays named "${piName.trim()}" found. Choose yours by hostname.`}
             </div>
           )}
           {devices.map((d) => (
@@ -210,7 +210,7 @@ export default function CloudAddDevice({ onAdded }) {
                   style={{ accentColor: 'var(--accent)' }} />
               )}
               <div className="found-pi-details">
-                <span>Pi Name:</span><span>{d.matchedBy === 'hostname' ? d.hostname : d.username}</span>
+                <span>Signage Name:</span><span>{d.matchedBy === 'hostname' ? d.hostname : d.username}</span>
                 <span>Hostname:</span><span>{d.hostname || '—'}</span>
                 <span>Username:</span><span>{d.username}</span>
                 {d.ip && <><span>IP address:</span><span><span className="ip-chip">{d.ip}</span></span></>}
@@ -235,19 +235,19 @@ export default function CloudAddDevice({ onAdded }) {
           <div style={{ color: 'var(--text-secondary)' }}>
             <strong>
               {manual
-                ? `No Raspberry Pi named "${piName.trim()}" with IP ${ip.trim()} is checking in from this Wi-Fi.`
-                : `No Raspberry Pi named "${piName.trim()}" was found on this Wi-Fi.`}
+                ? `No display named "${piName.trim()}" with IP ${ip.trim()} is checking in from this Wi-Fi.`
+                : `No display named "${piName.trim()}" was found on this Wi-Fi.`}
             </strong>
             {result?.otherCount > 0 && (
               <div style={{ marginTop: 4 }}>
-                {result.otherCount} other N-Signage Pi{result.otherCount === 1 ? ' is' : 's are'} online on this network. Check the Pi Name{manual ? ' and the IP address' : ''}.
+                {result.otherCount} other N-Signage display{result.otherCount === 1 ? ' is' : 's are'} online on this network. Check the Signage Name{manual ? ' and the IP address' : ''}.
               </div>
             )}
             <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
-              <li>Check the Pi Name: the Raspberry Pi's username or hostname.</li>
+              <li>Check the Signage Name: the display's username or hostname.</li>
               {manual && <li>Check the IP address, or use Find IP instead.</li>}
-              <li>This device and the Pi must use the same Wi-Fi (not mobile data).</li>
-              <li>Just switched the Pi on? Wait one minute, then press {manual ? 'Connect' : 'Find IP'} again.</li>
+              <li>This device and the display must use the same Wi-Fi (not mobile data).</li>
+              <li>Just switched the display on? Wait one minute, then press {manual ? 'Connect' : 'Find IP'} again.</li>
             </ul>
           </div>
         </div>

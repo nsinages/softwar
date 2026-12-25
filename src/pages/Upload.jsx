@@ -33,7 +33,6 @@ import UploadPanel, { MAX_FILES } from '../components/UploadPanel';
 import TransferStatus from '../components/TransferStatus';
 import { isActive } from '../utils/transferFormat';
 import { deviceName, initialDeviceId } from '../utils/deviceDisplay';
-import RecentTransfers from '../components/RecentTransfers';
 import StatusBadge from '../components/StatusBadge';
 
 const STEP = { SELECT: 1, FILE: 2, UPLOADING: 3, RESULT: 4 };
@@ -62,7 +61,6 @@ export default function Upload() {
   const [uploadStates, setUploadStates] = useState({});
   const [step, setStep] = useState(STEP.SELECT);
   const [fileError, setFileError] = useState('');
-  const [historyKey, setHistoryKey] = useState(0);
   const controllers = useRef({});   // device id -> AbortController (cloud transfers)
   const speeds = useRef({});        // device id -> { t, b, rate }
   const sentFiles = useRef([]);     // the files of the current deployment (for retries)
@@ -344,7 +342,6 @@ export default function Upload() {
       : await sendFileDirect(device, file, opts);
     delete controllers.current[id];
     settleRelay(id, r);
-    setHistoryKey(k => k + 1);
   }
 
   // Bytes go browser → Pi only. Once the request has started, a failure is shown as an
@@ -391,7 +388,7 @@ export default function Upload() {
     patch(id, { status: 'uploading', progress: 0 });
     const statusRes = await getPiStatus(device);
     if (!statusRes.ok) {
-      patch(id, { status: 'failed', error: 'Raspberry Pi is unreachable on local network' });
+      patch(id, { status: 'failed', error: 'Display is unreachable on local network' });
       return;
     }
     const result = await uploadMedia(device, file, pct => patch(id, { progress: pct }));
@@ -510,7 +507,6 @@ export default function Upload() {
       <div className="page-header">
         <div>
           <h1>Upload Media</h1>
-          <p>Deploy image and video content directly to target Raspberry Pi digital displays</p>
         </div>
       </div>
 
@@ -534,14 +530,14 @@ export default function Upload() {
                 <h2 style={{ fontSize: 'var(--text-md)', fontWeight: 'var(--weight-semibold)', color: 'var(--text-primary)' }}>
                   Select Target Devices
                 </h2>
-                <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
-                  Choose one or more Raspberry Pi displays to receive this media file
+                <p className="hide-phone" style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
+                  Choose one or more displays to receive this media file
                 </p>
               </div>
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
-              <div className="search-box">
+              <div className={`search-box ${getDevices().length <= 5 ? 'hide-phone' : ''}`}>
                 <Search size={14} className="search-icon" />
                 <input
                   className="form-input"
@@ -632,6 +628,7 @@ export default function Upload() {
                       return (
                         <label
                           key={c.id}
+                          className="pick-row"
                           style={{
                             display: 'flex',
                             alignItems: 'center',
@@ -704,7 +701,7 @@ export default function Upload() {
                 <h2 style={{ fontSize: 'var(--text-md)', fontWeight: 'var(--weight-semibold)', color: 'var(--text-primary)' }}>
                   Select Media Files
                 </h2>
-                <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
+                <p className="hide-phone" style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
                   Choose one or more images or videos to display (up to {MAX_FILES} at once, any size)
                 </p>
               </div>
@@ -736,7 +733,7 @@ export default function Upload() {
                   <h2 style={{ fontSize: 'var(--text-md)', fontWeight: 'var(--weight-semibold)', color: 'var(--text-primary)' }}>
                     Deploy &amp; Display
                   </h2>
-                  <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
+                  <p className="hide-phone" style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
                     Send each file to all selected devices in sequence
                   </p>
                 </div>
@@ -773,7 +770,10 @@ export default function Upload() {
                   )}
                   <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', textAlign: 'center' }}>
                     {cloud
-                      ? 'Files go straight from this device to each display over your Wi-Fi (a small N-Signage window opens while it sends: allow pop-ups). The N-Signage website never stores or sees your media. Success is shown only after the display confirms it saved the file.'
+                      ? <>
+                          Files go straight from this device to each display. If a small N-Signage window opens, keep it open (allow pop-ups).
+                          <span className="hide-phone"> The N-Signage website never stores or sees your media. Success is shown only after the display confirms it saved the file.</span>
+                        </>
                       : 'Files are transferred over LAN directly to each display unit.'}
                   </p>
                 </div>
@@ -842,8 +842,8 @@ export default function Upload() {
           )}
         </div>
 
-        {/* Right Column: Workflow Summary & Help Cards */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
+        {/* Right Column: Workflow Summary & Help Cards (not on phones: the steps say it already) */}
+        <div className="hide-phone" style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
           {/* Target Summary Card */}
           {selectedDevices.length > 0 && (
             <div className="card" style={{ borderColor: 'rgba(244, 119, 33, 0.3)', background: 'var(--bg-card)' }}>
@@ -896,8 +896,6 @@ export default function Upload() {
               </div>
             </div>
           )}
-
-          {cloud && <RecentTransfers files={selectedFiles} refreshKey={historyKey} />}
 
           {/* Workflow Guide */}
           <div className="card">

@@ -112,16 +112,16 @@ function DurationField({ seconds, onSave, pendingUpdate }) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-      <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>
+      <label style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>
         <Clock size={13} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
-        <span>Show for</span>
+        <span style={{ whiteSpace: 'nowrap' }}>Show for</span>
         <input
           type="number"
           min={1}
           max={3600}
           step={1}
           inputMode="numeric"
-          className="form-input"
+          className="form-input duration-input"
           value={text}
           placeholder={String(DEFAULT_IMAGE_SECONDS)}
           disabled={state.busy}

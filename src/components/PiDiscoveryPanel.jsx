@@ -38,7 +38,7 @@ const detailGridStyle = {
 
 function OnlineStatus({ online, method }) {
   const offlineText = method === 'cloud'
-    ? 'Offline — the Pi has not contacted the cloud in the last minute'
+    ? 'Offline — the display has not contacted the cloud in the last minute'
     : 'Found, but the N-Signage API is not responding';
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
@@ -53,10 +53,10 @@ function OnlineStatus({ online, method }) {
 // Why the search failed, in words the customer can act on.
 const FAILURE_TEXT = {
   'helper-unavailable': 'The search timed out or the local network discovery helper is currently unreachable.',
-  'cloud-not-configured': 'The N-Signage cloud service is not available right now (server storage is not configured). This is a website problem, not a problem with your Pi — contact your administrator.',
+  'cloud-not-configured': 'The N-Signage cloud service is not available right now (server storage is not configured). This is a website problem, not a problem with your display — contact your administrator.',
   'cloud-unreachable': 'Could not reach the N-Signage cloud service. Check this computer\'s internet connection and try again.',
   'cloud-error': 'The N-Signage cloud service returned an error.',
-  'not-found': 'No Raspberry Pi with this name answered on this network.',
+  'not-found': 'No display with this name answered on this network.',
 };
 
 /**
@@ -141,10 +141,10 @@ export default function PiDiscoveryPanel({ identifier, onUseIp, onFound }) {
         </div>
         <div>
           <div style={{ fontWeight: 'var(--weight-semibold)', fontSize: 'var(--text-sm)', color: 'var(--text-primary)' }}>
-            Find Raspberry Pi (V3 Discovery)
+            Find Display (V3 Discovery)
           </div>
           <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', marginTop: 2, lineHeight: 1.4 }}>
-            Make sure your computer or phone and the Raspberry Pi are connected to the same Wi-Fi network.
+            Make sure your computer or phone and the display are connected to the same Wi-Fi network.
           </p>
         </div>
       </div>
@@ -163,7 +163,7 @@ export default function PiDiscoveryPanel({ identifier, onUseIp, onFound }) {
           {state === 'searching' ? (
             <>
               <Loader2 size={13} className="spinner" style={{ border: 'none', animation: 'spin 0.8s linear infinite' }} />
-              Searching for Raspberry Pi...
+              Searching for the display...
             </>
           ) : (
             <>
@@ -187,11 +187,11 @@ export default function PiDiscoveryPanel({ identifier, onUseIp, onFound }) {
         <div style={resultCardStyle('rgba(16, 185, 129, 0.3)')}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--success)', fontWeight: 'var(--weight-semibold)', fontSize: 'var(--text-sm)' }}>
             <CheckCircle2 size={18} />
-            <span>Raspberry Pi found!</span>
+            <span>Display found!</span>
           </div>
 
           <div style={detailGridStyle}>
-            <span style={{ color: 'var(--text-muted)' }}>Pi Name:</span>
+            <span style={{ color: 'var(--text-muted)' }}>Signage Name:</span>
             <span style={{ fontWeight: 'var(--weight-medium)', color: 'var(--text-primary)' }}>
               {piNameMatch(trimmed, selected) === 'hostname' ? selected.hostname : selected.username}
             </span>
@@ -225,9 +225,9 @@ export default function PiDiscoveryPanel({ identifier, onUseIp, onFound }) {
         <div style={resultCardStyle('rgba(16, 185, 129, 0.3)')}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--success)', fontWeight: 'var(--weight-semibold)', fontSize: 'var(--text-sm)' }}>
             <CheckCircle2 size={18} />
-            <span>{result.devices.length} Raspberry Pis named "{trimmed}" found</span>
+            <span>{result.devices.length} displays named "{trimmed}" found</span>
           </div>
-          <span className="form-hint">Choose your Raspberry Pi by its hostname.</span>
+          <span className="form-hint">Choose your display by its hostname.</span>
 
           {result.devices.map((d) => (
             <div
@@ -254,20 +254,20 @@ export default function PiDiscoveryPanel({ identifier, onUseIp, onFound }) {
         <div style={resultCardStyle('rgba(239, 68, 68, 0.25)')}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--danger)', fontWeight: 'var(--weight-semibold)', fontSize: 'var(--text-sm)' }}>
             <AlertTriangle size={16} />
-            <span>Raspberry Pi not found.</span>
+            <span>Display not found.</span>
           </div>
 
           {result?.reason === 'other-network' && (
             <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>
-              A Raspberry Pi named <strong>{trimmed}</strong> is connected to the cloud, but from a
-              different network. Connect this computer or phone to the same Wi-Fi as the Pi, then try again.
+              A display named <strong>{trimmed}</strong> is connected to the cloud, but from a
+              different network. Connect this computer or phone to the same Wi-Fi as the display, then try again.
             </div>
           )}
 
           {result?.reason === 'username-mismatch' && (
             <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>
-              {result.otherCount} N-Signage Raspberry Pi{result.otherCount === 1 ? '' : 's'} answered on this network,
-              but none is named <strong>{trimmed}</strong> (username or hostname). Check the Pi Name and try again.
+              {result.otherCount} N-Signage display{result.otherCount === 1 ? '' : 's'} answered on this network,
+              but none is named <strong>{trimmed}</strong> (username or hostname). Check the Signage Name and try again.
             </div>
           )}
 
@@ -282,9 +282,9 @@ export default function PiDiscoveryPanel({ identifier, onUseIp, onFound }) {
             </div>
             <ul style={{ margin: 0, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 3 }}>
               <li>Both devices are connected to the same Wi-Fi network.</li>
-              <li>The Raspberry Pi is powered on.</li>
-              <li>The N-Signage cloud and discovery services are running on the Pi, and it has internet access.</li>
-              <li>The Pi Name is the Raspberry Pi's username or hostname (e.g. <code>ns001</code>).</li>
+              <li>The display is powered on.</li>
+              <li>The N-Signage cloud and discovery services are running on the display, and it has internet access.</li>
+              <li>The Signage Name is the display's username or hostname (e.g. <code>ns001</code>).</li>
             </ul>
           </div>
           )}

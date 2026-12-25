@@ -148,13 +148,13 @@ export default function Devices() {
       if (form.location.trim().length > 80) e.location = 'Location must be 80 characters or fewer';
       return e;
     }
-    if (!form.deviceId.trim()) e.deviceId = 'Pi Name is required';
+    if (!form.deviceId.trim()) e.deviceId = 'Signage Name is required';
     else if (!isValidPiName(form.deviceId))
       e.deviceId = PI_NAME_HINT;
 
     if (form.nickName.trim().length > 64) e.nickName = 'Nickname must be 64 characters or fewer';
 
-    if (!form.ip.trim()) e.ip = editId || manualIp ? 'IP address is required' : 'Click "Find IP" to detect the Raspberry Pi\'s IP address.';
+    if (!form.ip.trim()) e.ip = editId || manualIp ? 'IP address is required' : 'Click "Find IP" to detect the display\'s IP address.';
     else if (!IPV4_RX.test(form.ip.trim()))
       e.ip = 'Enter a valid IPv4 address (e.g. 10.10.40.94)';
     else if (getDevices().some(d => d.id !== editId && d.ip?.trim() === form.ip.trim()))
@@ -185,7 +185,7 @@ export default function Devices() {
 
     if (!status.ok) {
       setSubmitting(false);
-      setFormError(`Could not reach the Raspberry Pi at ${ip}. Check that it is powered on, on the same Wi-Fi, and that the IP address is correct. (${status.error})`);
+      setFormError(`Could not reach the display at ${ip}. Check that it is powered on, on the same Wi-Fi, and that the IP address is correct. (${status.error})`);
       return;
     }
 
@@ -200,8 +200,8 @@ export default function Devices() {
       if (!nameOk) {
         setSubmitting(false);
         setFormError(reported || status.data?.hostname
-          ? `The Raspberry Pi at ${ip} is "${status.data?.hostname || reported}", not "${piName}". Check the Pi Name or the IP address.`
-          : `The device at ${ip} did not report its name, so it cannot be confirmed as "${piName}". Use Find IP, or update the N-Signage software on the Pi.`);
+          ? `The display at ${ip} is "${status.data?.hostname || reported}", not "${piName}". Check the Signage Name or the IP address.`
+          : `The device at ${ip} did not report its name, so it cannot be confirmed as "${piName}". Use Find IP, or update the N-Signage software on the display.`);
         return;
       }
       setDiscovered({ ip, username: reported, hostname: status.data?.hostname, deviceId: reportedId, method: 'manual' });
@@ -215,8 +215,8 @@ export default function Devices() {
       setSubmitting(false);
       setFormError(
         !verifiedByDiscovery
-          ? `Click "Find IP" to find the Raspberry Pi named "${piName}" first.`
-          : `The Raspberry Pi now answering at ${ip} is not the one Find IP found. Click "Find IP" again.`
+          ? `Click "Find IP" to find the display named "${piName}" first.`
+          : `The display now answering at ${ip} is not the one Find IP found. Click "Find IP" again.`
       );
       return;
     }
@@ -225,7 +225,7 @@ export default function Devices() {
     const sameHardware = piDeviceId && current.find(d => d.piDeviceId === piDeviceId);
     if (sameHardware) {
       setSubmitting(false);
-      setFormError(`This Raspberry Pi is already registered as "${sameHardware.nickName || sameHardware.deviceId}" (${sameHardware.ip}). Edit that device to change its IP address.`);
+      setFormError(`This display is already registered as "${sameHardware.nickName || sameHardware.deviceId}" (${sameHardware.ip}). Edit that device to change its IP address.`);
       return;
     }
 
@@ -329,7 +329,7 @@ export default function Devices() {
         <div className="page-header-row">
           <div>
             <h1>Devices</h1>
-            <p>Manage and monitor your Raspberry Pi signage devices</p>
+            <p>Manage and monitor your signage displays</p>
           </div>
           <button className="btn btn-primary" onClick={openAdd}>
             <Plus size={15} />
@@ -366,6 +366,7 @@ export default function Devices() {
 
       {/* Filter and Stats Toolbar */}
       <div
+        className={devices.length <= 5 ? 'hide-phone' : undefined}
         style={{
           display: 'flex',
           alignItems: 'center',
@@ -375,7 +376,7 @@ export default function Devices() {
           flexWrap: 'wrap',
         }}
       >
-        <div className="search-box" style={{ width: 320, maxWidth: '100%' }}>
+        <div className={`search-box ${devices.length <= 5 ? 'hide-phone' : ''}`} style={{ width: 320, maxWidth: '100%' }}>
           <Search size={15} className="search-icon" />
           <input
             className="form-input"
@@ -397,7 +398,7 @@ export default function Devices() {
         </div>
 
         {/* Quick Stats Pills */}
-        <div style={{ display: 'flex', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
+        <div className="hide-phone" style={{ display: 'flex', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
           <div
             style={{
               padding: '6px 14px',
@@ -480,7 +481,7 @@ export default function Devices() {
           <p>
             {searchQ
               ? `No devices matched "${searchQ}". Try searching with a different keyword.`
-              : 'Add your first Raspberry Pi device to start controlling digital displays.'}
+              : 'Add your first display to start controlling digital displays.'}
           </p>
           {!searchQ && (
             <button className="btn btn-primary" onClick={openAdd} style={{ marginTop: 'var(--space-2)' }}>
@@ -490,7 +491,7 @@ export default function Devices() {
         </div>
       ) : (
         <div className="table-container">
-          <table>
+          <table className="phone-cards">
             <thead>
               <tr>
                 <th style={{ width: '20%' }}>Device</th>
@@ -512,7 +513,7 @@ export default function Devices() {
 
                 return (
                   <tr key={device.id}>
-                    <td>
+                    <td data-label="Display">
                       <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                         <div
                           style={{
@@ -542,7 +543,7 @@ export default function Devices() {
                       </div>
                     </td>
 
-                    <td>
+                    <td data-label="Nickname">
                       {device.nickName ? (
                         <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: 'var(--text-secondary)' }}>
                           <Tag size={12} style={{ color: 'var(--text-muted)' }} />
@@ -553,7 +554,7 @@ export default function Devices() {
                       )}
                     </td>
 
-                    <td>
+                    <td data-label="IP address">
                       <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                         <span className="ip-chip">{device.ip}</span>
                         {testResult?.latency && (
@@ -564,7 +565,7 @@ export default function Devices() {
                       </div>
                     </td>
 
-                    <td>
+                    <td data-label="Status">
                       <StatusBadge status={status} />
                       {testResult && lan !== 'unknown' && (
                         <div style={{ fontSize: '11px', marginTop: 3, color: 'var(--text-muted)' }}>
@@ -602,7 +603,7 @@ export default function Devices() {
                       )}
                     </td>
 
-                    <td>
+                    <td data-label="Storage">
                       <StorageMeter
                         compact
                         online={status === 'online'}
@@ -613,7 +614,7 @@ export default function Devices() {
                       )}
                     </td>
 
-                    <td style={{ textAlign: 'right' }}>
+                    <td className="row-actions">
                       <div style={{ display: 'inline-flex', gap: '4px', alignItems: 'center' }}>
                         <button
                           className="btn btn-secondary btn-sm"
@@ -707,7 +708,7 @@ export default function Devices() {
                     onChange={e => setForm(f => ({ ...f, location: e.target.value }))} />
                   {errors.location && <span className="form-error">{errors.location}</span>}
                   {getDevices().find(d => d.id === editId)?.registration !== 'saved' && (
-                    <span className="form-hint">Username, hostname and IP address are reported by the Raspberry Pi itself.</span>
+                    <span className="form-hint">Username, hostname and IP address are reported by the display itself.</span>
                   )}
                 </div>
                 <div className="form-group">
@@ -749,7 +750,7 @@ export default function Devices() {
               <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
                 {/* Pi Name: matches the Pi's Linux username or hostname */}
                 <div className="form-group">
-                  <label className="form-label" htmlFor="lan-pi-name">Pi Name</label>
+                  <label className="form-label" htmlFor="lan-pi-name">Signage Name</label>
                   <input
                     id="lan-pi-name"
                     className="form-input"
@@ -767,7 +768,7 @@ export default function Devices() {
                     }}
                   />
                   {errors.deviceId && <span className="form-error">{errors.deviceId}</span>}
-                  <span className="form-hint">The Raspberry Pi's username or hostname</span>
+                  <span className="form-hint">The display's username or hostname</span>
                 </div>
 
                 {/* Nickname */}
@@ -802,7 +803,7 @@ export default function Devices() {
 
                 {/* IP Address: detected by Find IP; typed only with "Enter IP manually" or when editing */}
                 <div className="form-group">
-                  <label className="form-label" htmlFor="lan-ip">Raspberry Pi IP Address</label>
+                  <label className="form-label" htmlFor="lan-ip">Display IP Address</label>
                   <input
                     id="lan-ip"
                     className="form-input"
@@ -816,8 +817,8 @@ export default function Devices() {
                   {errors.ip && <span className="form-error">{errors.ip}</span>}
                   <span className="form-hint">
                     {editId ? 'Static or DHCP assigned local IPv4 address'
-                      : manualIp ? 'Type the Pi\'s IP address. Connect checks that the Pi at this address reports the Pi Name above.'
-                        : 'Filled in automatically when the Raspberry Pi is found'}
+                      : manualIp ? 'Type the display\'s IP address. Connect checks that the display at this address reports the Signage Name above.'
+                        : 'Filled in automatically when the display is found'}
                   </span>
                 </div>
 
@@ -842,7 +843,7 @@ export default function Devices() {
                   {submitting ? (
                     <>
                       <Loader2 size={14} className="spinner" style={{ border: 'none', animation: 'spin 0.8s linear infinite' }} />
-                      Verifying Raspberry Pi...
+                      Verifying display...
                     </>
                   ) : editId ? 'Save Changes' : manualIp ? 'Connect' : 'Add Device'}
                 </button>
@@ -865,8 +866,8 @@ export default function Devices() {
             Are you sure you want to remove <strong>{deviceName(deleteTarget)}</strong>?
             <br /><br />
             {cloud
-              ? 'This removes the display from your account and cancels its unfinished transfers. Media already on the Raspberry Pi stays there and keeps playing. You can add it again later.'
-              : 'This will remove the display from this management dashboard. The physical Raspberry Pi and its stored files will remain unaffected.'}
+              ? 'This removes the display from your account and cancels its unfinished transfers. Media already on the display stays there and keeps playing. You can add it again later.'
+              : 'This will remove the display from this management dashboard. The physical display and its stored files will remain unaffected.'}
           </span>
         }
         confirmLabel="Delete Device"

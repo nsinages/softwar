@@ -79,21 +79,21 @@ function normalizeError(error, context = 'Operation') {
     return `${context} cancelled.`;
   }
   if (error.code === 'ECONNABORTED' || error.message?.includes('timeout')) {
-    return `${context} timed out. The Raspberry Pi may be offline or unreachable.`;
+    return `${context} timed out. The display may be offline or unreachable.`;
   }
   if (error.code === 'ERR_NETWORK' || error.message?.includes('Network Error')) {
-    return `${context} failed: Network error. Check that the Pi is online and reachable at this IP.`;
+    return `${context} failed: Network error. Check that the display is online and reachable at this IP.`;
   }
   if (error.response) {
     const status = error.response.status;
     const data = error.response.data;
     const msg = typeof data === 'string' ? data.slice(0, 200) : data?.error || data?.message;
-    if (status === 401) return `${context} failed: The Pi rejected the API key. Set the correct key in Settings.`;
+    if (status === 401) return `${context} failed: The display rejected the API key. Set the correct key in Settings.`;
     if (status === 403) return `${context} failed: ${msg || 'Access denied'}.`;
-    if (status === 404) return `${context} failed: Not found on the Pi (HTTP 404). Ensure the Pi is running the latest N-Signage server.`;
-    if (status === 413) return `${context} failed: File too large for the Pi to accept.`;
-    if (status === 502) return `${context} failed: The Raspberry Pi is unreachable.`;
-    if (status >= 500) return `${context} failed: Pi server error — ${msg || 'unknown error'}.`;
+    if (status === 404) return `${context} failed: Not found on the display (HTTP 404). Ensure the display is running the latest N-Signage server.`;
+    if (status === 413) return `${context} failed: File too large for the display to accept.`;
+    if (status === 502) return `${context} failed: The display is unreachable.`;
+    if (status >= 500) return `${context} failed: display server error — ${msg || 'unknown error'}.`;
     return `${context} failed (HTTP ${status}): ${msg || 'Unknown server error'}.`;
   }
   return `${context} failed: ${error.message || 'Unknown error'}`;

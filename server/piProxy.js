@@ -61,14 +61,14 @@ function isAllowedTarget(ip, port) {
 export function piProxyHandler(req, res) {
   const match = (req.url || '').match(ROUTE_RX);
   if (!match) {
-    sendJson(res, 400, { error: 'Invalid Pi proxy URL' });
+    sendJson(res, 400, { error: 'Invalid display proxy URL' });
     return;
   }
 
   const [, ip, portStr, path, query = ''] = match;
   const port = Number(portStr);
   if (!isAllowedTarget(ip, port)) {
-    sendJson(res, 403, { error: 'Target is not a local-network Raspberry Pi address' });
+    sendJson(res, 403, { error: 'Target is not a local-network display address' });
     return;
   }
   if (path.split('/').some((seg) => seg === '..' || seg === '.')) {
@@ -112,11 +112,11 @@ export function piProxyHandler(req, res) {
     }
   );
 
-  proxyReq.on('timeout', () => proxyReq.destroy(new Error('Pi connection timeout')));
+  proxyReq.on('timeout', () => proxyReq.destroy(new Error('Display connection timeout')));
   proxyReq.on('error', (err) => {
     console.error(`[PI PROXY] ${method} ${ip}:${port}/${path} - ${err.message}`);
     if (!res.headersSent) {
-      sendJson(res, 502, { error: 'Pi unreachable', message: err.message });
+      sendJson(res, 502, { error: 'Display unreachable', message: err.message });
     } else {
       res.destroy();
     }

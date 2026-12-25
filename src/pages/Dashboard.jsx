@@ -8,20 +8,18 @@ import {
   CheckCircle2,
   AlertCircle,
   Plus,
-  RotateCw,
-  Clock,
   Loader2,
 } from 'lucide-react';
 import { usePiStatus } from '../hooks/usePiStatus';
 import { getDevices } from '../data/store';
 import { isOnline, isOffline } from '../utils/deviceStatus';
 import DeviceCard from '../components/DeviceCard';
-import CloudDashboardDevices, { WelcomeCard } from '../components/CloudDashboardDevices';
+import CloudDashboardDevices from '../components/CloudDashboardDevices';
 
-export default function Dashboard({ user, onLogout }) {
+export default function Dashboard({ user }) {
   // read on every render: each status refresh also brings new heartbeats from the website
   const devices = getDevices();
-  const { statusMap, isChecking, lastChecked, refresh } = usePiStatus();
+  const { statusMap, isChecking, refresh } = usePiStatus();
   const navigate = useNavigate();
 
   // Derived stats
@@ -31,60 +29,6 @@ export default function Dashboard({ user, onLogout }) {
 
   return (
     <div>
-      {/* Page Header */}
-      <div className="page-header">
-        <div className="page-header-row">
-          <div>
-            <h1>Dashboard</h1>
-            <p>{user ? 'Your Raspberry Pi signage displays' : 'Overview of all Raspberry Pi signage displays across your network'}</p>
-          </div>
-          <div className="page-header-actions">
-            {lastChecked && (
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  fontSize: 'var(--text-xs)',
-                  color: 'var(--text-muted)',
-                }}
-              >
-                <Clock size={13} />
-                <span>Last checked: {lastChecked.toLocaleTimeString('en-IN')}</span>
-              </div>
-            )}
-            <button
-              className="btn btn-secondary"
-              onClick={refresh}
-              disabled={isChecking}
-              title="Refresh status of all devices"
-            >
-              {isChecking ? (
-                <Loader2
-                  size={14}
-                  className="spinner"
-                  style={{ border: 'none', animation: 'spin 0.8s linear infinite' }}
-                />
-              ) : (
-                <RotateCw size={14} />
-              )}
-              <span>{isChecking ? 'Checking…' : 'Refresh Status'}</span>
-            </button>
-            {!user && (
-              <button
-                className="btn btn-primary"
-                onClick={() => navigate('/devices', { state: { openAdd: true } })}
-              >
-                <Plus size={15} />
-                <span>Add Device</span>
-              </button>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {user && <WelcomeCard user={user} deviceCount={devices.length} onLogout={onLogout} />}
-
       {/* Metric Summary Cards */}
       <div className="stat-grid">
         <div className="stat-card accent">
@@ -138,10 +82,10 @@ export default function Dashboard({ user, onLogout }) {
         >
           <div>
             <h2 style={{ fontSize: 'var(--text-lg)', fontWeight: 'var(--weight-semibold)', color: 'var(--text-primary)' }}>
-              Raspberry Pi Displays
+              Displays
             </h2>
-            <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', marginTop: 2 }}>
-              Active signage units reporting hardware and playback status
+            <p className="hide-phone" style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', marginTop: 2 }}>
+              Status and storage of each display
             </p>
           </div>
           {isChecking && (
@@ -155,7 +99,7 @@ export default function Dashboard({ user, onLogout }) {
               }}
             >
               <Loader2 size={13} className="spinner" style={{ border: 'none', animation: 'spin 0.8s linear infinite' }} />
-              <span>Polling fleet status…</span>
+              <span>Checking displays…</span>
             </div>
           )}
         </div>
@@ -168,7 +112,7 @@ export default function Dashboard({ user, onLogout }) {
               <Tv size={28} />
             </div>
             <h3>No Devices Configured</h3>
-            <p>Add your first Raspberry Pi digital signage device to begin managing and broadcasting media.</p>
+            <p>Add your first signage display to begin managing and broadcasting media.</p>
             <button
               className="btn btn-primary"
               onClick={() => navigate('/devices', { state: { openAdd: true } })}
