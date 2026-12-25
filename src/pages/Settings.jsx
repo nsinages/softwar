@@ -169,7 +169,7 @@ export default function Settings({ user }) {
           <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1)' }}>
             {[
               ['Platform', 'N-Signage Digital Signage System'],
-              ['Version', '3.3.8 (Upload from any network)'],
+              ['Version', '3.3.9 '],
               ['Architecture', 'Decentralized Edge Nodes + Central Management Console'],
               ['Communication Protocol', cloud ? 'Direct to the display, end-to-end encrypted (no cloud copy). Media is stored only on the Raspberry Pi.' : 'Direct REST API over LAN / Wi-Fi'],
               ['Device Storage', cloud ? 'Customer account (cloud) + Raspberry Pi FS' : 'Client-side LocalStorage + Raspberry Pi FS'],
