@@ -90,6 +90,8 @@ function toStoreDevice(d) {
     port: d.port || 5000,
     online: d.online,
     lastSeen: d.lastSeen,
+    // The display and this browser use the same internet connection (same Wi-Fi, most likely)
+    sameNetwork: d.sameNetwork === true,
     // Authoritative online status: the Pi's authenticated cloud heartbeat (see utils/deviceStatus.js)
     heartbeat: d.registration === 'saved' ? null : heartbeatFrom(d),
     agentVersion: d.agentVersion || null,

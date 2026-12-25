@@ -501,6 +501,16 @@ test('direct upload: receiver heartbeat pins its key; tickets bind device, trans
   }
 });
 
+test('device list: sameNetwork only while the Pi syncs from the caller\'s own connection', async () => {
+  const { owner, pi } = await ownerWithPi('samenet');
+  const mine = async (c) => (await c.call(devices)).body.devices.find((d) => d.deviceId === pi.deviceId).sameNetwork;
+  assert.equal(await mine(owner), true);
+  const home = owner.ip; owner.ip = '203.0.113.77';
+  assert.equal(await mine(owner), false, 'phone on mobile data');
+  owner.ip = home;
+  assert.equal(await mine(owner), true);
+});
+
 test('transfer validation: type, size, checksum, key, storage, offline, ownership', async () => {
   const { owner, pi } = await ownerWithPi('ken');
   await withReceiver(pi, { freeBytes: 300 * 1024 * 1024 });

@@ -25,6 +25,7 @@ export default function UploadPanel({ files = [], onFilesChange, disabled = fals
   const inputRef = useRef(null);
   const [dragOver, setDragOver] = useState(false);
   const [errors, setErrors] = useState([]);
+  const [leftOut, setLeftOut] = useState(0); // files of the last selection over the limit
   const warnSizeMB = getSettings().uploadSizeWarning;
 
   function addFiles(list) {
@@ -43,7 +44,7 @@ export default function UploadPanel({ files = [], onFilesChange, disabled = fals
       }
       next.push(file);
     }
-    if (skipped) msgs.unshift(`You can select up to ${MAX_FILES} photos and videos at once. ${skipped} extra file${skipped === 1 ? ' was' : 's were'} not added: upload ${skipped === 1 ? 'it' : 'them'} next.`);
+    setLeftOut(skipped);
     setErrors(msgs);
     onFilesChange(next);
   }
@@ -64,12 +65,14 @@ export default function UploadPanel({ files = [], onFilesChange, disabled = fals
 
   function removeAt(i) {
     if (disabled) return;
+    setLeftOut(0);
     onFilesChange(files.filter((_, idx) => idx !== i));
   }
 
   function clearAll() {
     if (disabled) return;
     setErrors([]);
+    setLeftOut(0);
     onFilesChange([]);
   }
 
@@ -97,6 +100,17 @@ export default function UploadPanel({ files = [], onFilesChange, disabled = fals
     />
   );
 
+  // Phones do not let a website limit their own photo picker, so say it clearly above the pictures
+  const limitBox = leftOut > 0 && files.length > 0 && (
+    <div className="alert alert-warning" role="alert">
+      <AlertTriangle size={18} className="alert-icon" />
+      <div>
+        <strong>Only {MAX_FILES} photos and videos at once.</strong>{' '}
+        {leftOut} of the files you selected {leftOut === 1 ? 'was' : 'were'} not added. Upload {leftOut === 1 ? 'it' : 'them'} after this batch.
+      </div>
+    </div>
+  );
+
   const errorBox = errors.length > 0 && (
     <div className="alert alert-warning" style={{ marginTop: 'var(--space-3)', fontSize: 'var(--text-xs)' }}>
       <AlertTriangle size={14} className="alert-icon" />
@@ -111,6 +125,7 @@ export default function UploadPanel({ files = [], onFilesChange, disabled = fals
         onDragOver={(e) => { e.preventDefault(); }}
         onDrop={handleDrop}
       >
+        {limitBox}
         <div
           style={{
             display: 'grid',
@@ -200,7 +215,7 @@ export default function UploadPanel({ files = [], onFilesChange, disabled = fals
           Click to browse or drag &amp; drop media here
         </p>
         <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
-          Select up to {MAX_FILES} photos or videos at once, any size · JPG, PNG, GIF, WEBP, MP4, M4V, WEBM, MOV
+          <strong>Select up to {MAX_FILES} photos or videos at once</strong>, any size · JPG, PNG, GIF, WEBP, MP4, M4V, WEBM, MOV
         </p>
       </div>
       {input}

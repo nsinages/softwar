@@ -239,7 +239,7 @@ async function main() {
   const login = await cdp.eval(`fetch('/api/auth?action=login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(${JSON.stringify({ username, password })}) }).then(r => r.status)`);
   if (login !== 200) throw new Error(`browser login ${login}`);
   await cdp.send('Page.navigate', { url: `${SITE}/upload` });
-  const ready = await until('display ready for remote upload', () => cdp.eval(`document.body.innerText.includes('Ready: direct upload from any network')`), 60000, 500);
+  const ready = await until('display ready for remote upload', () => cdp.eval(`document.body.innerText.includes('Ready: direct upload from any network')`), 25000, 500).catch(async (e) => { throw new Error(e.message + ' page: ' + (await cdp.eval('document.body.innerText')).slice(0, 700)); });
   log('Upload page shows:', ready && '"Ready: direct upload from any network"');
 
   // two files: small + ~8 MB (many flow-control windows)
@@ -302,7 +302,7 @@ async function main() {
       if (/different display than the one chosen/.test(t)) return 'refused-other-display';
       if (/Frozen|Unfreeze/.test(t)) return 'frozen';
       if (/Freeze could not reach|did not work over the internet/.test(t)) return 'FAIL: ' + t.slice(0, 800);
-      return ''; })()`), 60000, 500);
+      return ''; })()`), 25000, 500).catch(async (e) => { throw new Error(e.message + ' page: ' + (await cdp.eval('document.body.innerText')).slice(0, 700)); });
     if (fz.startsWith('FAIL')) { agentStop = true; throw new Error(fz); }
     log(`Freeze over WebRTC: display answered (${fz})`);
   }

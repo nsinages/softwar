@@ -20,6 +20,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/pion/dtls/v3"
 	"github.com/pion/webrtc/v4"
 )
 
@@ -43,6 +44,9 @@ func newPion(servers []iceServer, receiveBuffer uint32) (*webrtc.PeerConnection,
 	se.SetICEMulticastDNSMode(mdnsMode)
 	se.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4, webrtc.NetworkTypeUDP6})
 	se.SetSCTPMaxReceiveBufferSize(receiveBuffer)
+	// The Pi 3 has no AES instructions: decrypting AES-GCM took half of the CPU time of an upload.
+	// ChaCha20 is several times cheaper there; every browser supports it. AES stays as the fallback.
+	se.SetDTLSCipherSuites(dtls.TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256, dtls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256)
 	api := webrtc.NewAPI(webrtc.WithSettingEngine(se))
 	return api.NewPeerConnection(webrtc.Configuration{ICEServers: stunOnly(servers)})
 }

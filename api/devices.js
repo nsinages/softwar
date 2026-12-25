@@ -83,11 +83,25 @@ function view(device, now = Date.now()) {
   };
 }
 
-async function list(t, user) {
+/** Which of these Pis synced from the caller's own internet connection just now (same Wi-Fi, most likely). */
+async function idsOnSameNetwork(t, req, user, ids) {
+  const net = networkKey(clientIp(req));
+  if (!net || !ids.length) return new Set();
+  await setContext(t, 'system');
+  const rows = await t`select device_id from nsignage.device_network_sightings
+                       where net_key = ${net} and device_id = any(${ids}::text[])
+                         and seen_at > now() - make_interval(secs => ${NEARBY_WINDOW_MS / 1000})`;
+  await setContext(t, 'user', { user: user.id });
+  return new Set(rows.map((r) => r.device_id));
+}
+
+async function list(t, req, user) {
   // Source of truth: Supabase (verified Pis and saved records of this customer only; RLS enforces it too)
   const rows = await t`select * from nsignage.devices where owner_id = ${user.id} order by added_at`;
   const now = Date.now();
-  const devices = rows.map((r) => view(deviceFromRow(r), now));
+  const near = await idsOnSameNetwork(t, req, user, rows.filter((r) => r.registration !== 'saved').map((r) => r.id));
+  // sameNetwork: the Upload page then prefers the fast same-Wi-Fi way (a hint, never a permission)
+  const devices = rows.map((r) => ({ ...view(deviceFromRow(r), now), sameNetwork: near.has(r.id) }));
   if (!p2pEnabled() || !(await rtcSchemaReady(t))) return { ok: true, devices, networkClaim: networkClaimEnabled(), p2p: { enabled: false } };
   // Remote uploads (WebRTC): explicit per-device readiness, never inferred from "online" alone
   const rtc = await rtcRowsFor(t, rows.map((r) => r.id));
@@ -323,7 +337,7 @@ export default async function handler(req, res) {
 
     const result = await withCustomer(req, async (t, { user }) => {
       if (req.method === 'GET' && action === 'legacy') return legacyList(t, req, user);
-      if (req.method === 'GET') return list(t, user);
+      if (req.method === 'GET') return list(t, req, user);
       if (req.method === 'POST') {
         if (action === 'pair') return claimByCode(t, user, body);
         if (action === 'save') return saveDevice(t, user, body);

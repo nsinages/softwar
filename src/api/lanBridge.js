@@ -77,7 +77,7 @@ const randomId = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), b 
  * @returns {Promise<{ok:boolean, savedAs?:string, converted?:boolean, error?:string, cancelled?:boolean, unreachable?:boolean}>}
  *   unreachable: the display's page never answered (nothing was sent).
  */
-export function uploadViaBridge(win, device, file, { onProgress, onProcessing, signal } = {}) {
+export function uploadViaBridge(win, device, file, { onProgress, onProcessing, signal, readyTimeout = READY_TIMEOUT } = {}) {
   const origin = bridgeOrigin(device);
   const id = randomId();
   const name = device.nickName || device.deviceId || device.ip;
@@ -139,7 +139,7 @@ export function uploadViaBridge(win, device, file, { onProgress, onProcessing, s
     readyTimer = setTimeout(() => finish({
       ok: false, unreachable: true,
       error: `Could not reach "${name}" at ${origin} on this Wi-Fi. Connect this phone or computer to the same Wi-Fi as the display, check the display is switched on, then try again. Nothing was uploaded.`,
-    }), READY_TIMEOUT);
+    }), readyTimeout);
     closedPoll = setInterval(() => {
       if (win.closed) {
         finish({ ok: false, cancelled: ready, unreachable: !ready,

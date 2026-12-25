@@ -278,7 +278,15 @@ func (p *peer) onDataChannel(dc *webrtc.DataChannel) {
 		p.opened = true
 		p.mu.Unlock()
 		p.stopTimer("connect")
-		p.after("hello", helloTimeout, func() { p.close("hello-timeout", false) })
+		p.after("hello", helloTimeout, func() {
+			// the browser's hello can be handled before this timer is set: check, never cut a working connection
+			p.mu.Lock()
+			said := p.hello
+			p.mu.Unlock()
+			if !said {
+				p.close("hello-timeout", false)
+			}
+		})
 	})
 	dc.OnMessage(p.onMessage)
 	dc.OnClose(func() { p.close("channel-closed", false) })

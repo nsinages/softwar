@@ -3,6 +3,7 @@ module nsignage.local/rtc-service
 go 1.27.4
 
 require (
+	github.com/pion/dtls/v3 v3.1.16
 	github.com/pion/ice/v4 v4.4.10
 	github.com/pion/stun/v4 v4.0.1
 	github.com/pion/webrtc/v4 v4.2.29
@@ -11,7 +12,6 @@ require (
 require (
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/pion/datachannel v1.6.4 // indirect
-	github.com/pion/dtls/v3 v3.1.16 // indirect
 	github.com/pion/interceptor v0.1.51 // indirect
 	github.com/pion/logging v0.2.4 // indirect
 	github.com/pion/mdns/v2 v2.2.2 // indirect
