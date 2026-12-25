@@ -22,6 +22,7 @@ import { isCloudDevice, isCloudMode, getP2PConfig } from '../api/cloudApi';
 import { sendFileDirect, retryTransferWithFile, precheckFile } from '../api/transferApi';
 import { findLanRoute, uploadLan } from '../api/lanUpload';
 import { bridgeEligible, openBridgeWindow, closeBridgeWindow, uploadViaBridge } from '../api/lanBridge';
+import { keepFresh } from '../utils/freshVersion';
 import { directUploadReady, uploadDirect } from '../api/lanDirect';
 import { p2pAvailable, p2pUnavailableReason, sendFileP2P, closeAllP2P, P2P_TEXT, checkUploadRoute, remoteMethod } from '../api/p2pUpload';
 import { armRemoteUpload } from '../api/webrtcApi';
@@ -66,6 +67,8 @@ export default function Upload() {
   const speeds = useRef({});        // device id -> { t, b, rate }
   const sentFiles = useRef([]);     // the files of the current deployment (for retries)
   const bridgeWin = useRef(null);   // helper window for same-Wi-Fi uploads from the https site
+  const directTried = useRef(new Set());    // displays without the direct way in this deployment
+  const lanPermission = useRef(null);       // 'granted' | 'prompt' | 'denied' | null (browser does not say)
   const lanUnreachable = useRef(new Set()); // displays whose same-Wi-Fi helper never answered in this deployment
   const cloud = isCloudMode();
 
@@ -135,13 +138,34 @@ export default function Upload() {
     const watched = [];
     for (const name of ['local-network-access', 'local-network']) {
       try {
-        navigator.permissions.query({ name }).then((p) => { p.addEventListener('change', again); watched.push(p); }, () => {});
+        navigator.permissions.query({ name }).then((p) => {
+          lanPermission.current = p.state;
+          const changed = () => { lanPermission.current = p.state; again(); };
+          p.addEventListener('change', changed);
+          watched.push(() => p.removeEventListener('change', changed));
+        }, () => {});
       } catch { /* this browser has no such permission */ }
     }
-    return () => watched.forEach((p) => p.removeEventListener('change', again));
+    return () => watched.forEach((stop) => stop());
   }, [fetchAllStatuses]);
 
   const isUploading = step === STEP.UPLOADING;
+
+  // An old copy of this page (tab left open) reloads itself after a website update, never during work
+  const busy = useRef(false);
+  useEffect(() => { busy.current = isUploading || selectedFiles.length > 0; }, [isUploading, selectedFiles]);
+  useEffect(() => keepFresh(() => busy.current), []);
+
+  // The fast way, checked again when Upload is pressed: the first check may be old (Wi-Fi joined or
+  // permission given since). While the browser still asks for permission, give time to press Allow.
+  async function directNow(device, signal) {
+    if (piStatuses[device.id]?.direct) return true;
+    if (!bridgeEligible(device) || directTried.current.has(device.id) || lanPermission.current === 'denied') return false;
+    if (!device.sameNetwork && lanPermission.current !== 'granted') return false;
+    const ok = await directUploadReady(device, { signal, ...(lanPermission.current === 'prompt' && { timeout: 30000 }) });
+    if (!ok && !signal?.aborted) directTried.current.add(device.id);
+    return ok;
+  }
 
   function handleDeviceToggle(deviceId) {
     if (isUploading) return;
@@ -254,8 +278,9 @@ export default function Upload() {
     // Development only (VITE_LAN_DIRECT_UPLOAD): the customer's own Pi on this network gets the
     // file straight from the browser. Not reachable / identity mismatch → normal cloud transfer.
     const skipLan = !transferId && lanKnownUnreachable(device);
-    if (!transferId && piStatuses[device.id]?.direct) {
-      patch(id, { status: 'checking', progress: 0, error: undefined, lan: true, relay: false });
+    if (!transferId) patch(id, { status: 'checking', progress: 0, error: undefined, lan: true, relay: false });
+    if (!transferId && await directNow(device, ac.signal)) {
+      if (selectedDevices.length === 1) closeBridgeWindow(bridgeWin.current); // not needed after all
       const r = await uploadDirect(device, file, {
         signal: ac.signal,
         onProgress: (loaded, total) => onRelayUpdate(id, { phase: 'uploading', loaded, total }),
@@ -351,7 +376,8 @@ export default function Upload() {
   function openBridgeFor(ids, devices) {
     if (!ids.some(id => {
       const d = devices.find(c => c.id === id);
-      return bridgeEligible(d) && !lanKnownUnreachable(d) && !piStatuses[id]?.direct;
+      return bridgeEligible(d) && !lanKnownUnreachable(d) && !piStatuses[id]?.direct
+        && !(lanPermission.current === 'prompt' && d.sameNetwork && p2pAvailable(d)); // the browser's question comes first
     })) return true;
     bridgeWin.current = openBridgeWindow();
     if (!bridgeWin.current) {
@@ -401,6 +427,7 @@ export default function Upload() {
 
     sentFiles.current = files;
     lanUnreachable.current = new Set();
+    directTried.current = new Set();
     cancelledAll.current = false;
     setStep(STEP.UPLOADING);
     const initial = {};
