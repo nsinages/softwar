@@ -35,9 +35,9 @@ async function ask(url, init, { fetchFn, timeout, signal }) {
 }
 
 /** Is this very display reachable from this page, with software that takes uploads in parts? */
-export async function directUploadReady(device, { fetchFn = (...a) => fetch(...a) } = {}) {
+export async function directUploadReady(device, { fetchFn = (...a) => fetch(...a), timeout = PROBE_TIMEOUT, signal } = {}) {
   try {
-    const opts = { fetchFn, timeout: PROBE_TIMEOUT };
+    const opts = { fetchFn, timeout, signal };
     const [who, part] = await Promise.all([
       ask(`${base(device)}/lan-freeze`, {}, opts),   // names the display (another Pi may have this IP now)
       ask(`${base(device)}/lan-part`, {}, opts),     // POST only: 405 = there, 404 = older software
