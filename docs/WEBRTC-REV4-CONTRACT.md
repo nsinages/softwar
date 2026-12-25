@@ -192,7 +192,7 @@ Rules for the Pi:
 
 - **Answer deadline.** Answer before `expiresAt` (epoch ms). A later answer gets
   `409 session-expired`.
-- **Lifetime.** Close the peer connection by `validUntil` at the latest. Default lifetime is 30 min.
+- **Lifetime.** Close the peer connection by `validUntil` at the latest, except that a file already on its way may finish (service 1.0.7+). Default lifetime is 30 min.
 - **De-duplication.** An offer that was delivered but not answered within 20 s is handed out
   again, because a response may have been lost. The Pi MUST de-duplicate by `sessionId` and
   answer each session at most once. The website accepts exactly one answer.
@@ -416,7 +416,7 @@ because every session has a new id, nonce and DTLS fingerprints.
 | Browser timeouts | HELLO 8 s · `file-accept` 15 s · no ack progress 30 s · result 180 s after END (reset by each `status`) |
 | Pi idle timeout | close the peer after 60 s without a `file-start` or DATA (the browser closes idle connections after 45 s) |
 | Pi resources | at most **2** simultaneous peer connections and 1 active transfer per connection; refuse further offers with `rtc-answer error busy` |
-| Max file | 523 239 424 bytes (500 MiB − 1 MiB, because Flask's `MAX_CONTENT_LENGTH` is 500 MiB including multipart overhead) |
+| Max file | None since service 1.0.7 (`maxFileBytes` = 2^53 − 1): the display's free storage decides. Service ≤ 1.0.6 or an app.py without `/lan-ingest`: 523 239 424 bytes |
 
 ### 6.6a Lanes: several connections for one file (service 1.0.3, website 3.3.5)
 

@@ -136,7 +136,8 @@ type fakeAPI struct {
 	files   map[string][]byte // GET /media/<name>
 	frozen  string            // /lan-freeze state
 	lastFreeze map[string]any
-	noDelete   bool // display software without /lan-delete
+	noDelete   bool
+	ingestDir string // set: the media API has /lan-ingest // display software without /lan-delete
 }
 
 func newFakeAPI(t *testing.T, media string) *fakeAPI {
@@ -170,6 +171,33 @@ func newFakeAPI(t *testing.T, media string) *fakeAPI {
 			w.Header().Set("Content-Type", ct)
 			w.Header().Set("Content-Length", strconv.Itoa(len(data)))
 			_, _ = w.Write(data)
+			return
+		}
+		if r.URL.Path == "/lan-ingest" {
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			if a.ingestDir == "" { // older app.py
+				w.WriteHeader(404)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			if r.Method == http.MethodGet {
+				_, _ = w.Write([]byte(`{"ingest":true}`))
+				return
+			}
+			var body struct{ Part, Name string }
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			data, err := os.ReadFile(filepath.Join(a.ingestDir, body.Part))
+			if err == nil {
+				err = os.Rename(filepath.Join(a.ingestDir, body.Part), filepath.Join(media, body.Name))
+			}
+			if err != nil {
+				w.WriteHeader(400)
+				return
+			}
+			a.saved[body.Name] = data
+			w.WriteHeader(201)
+			fmt.Fprintf(w, `{"saved":%q,"converted":false}`, body.Name)
 			return
 		}
 		if r.URL.Path == "/lan-delete" && r.Method == http.MethodPost {
@@ -597,6 +625,74 @@ func TestUploadEndToEnd(t *testing.T) {
 	r := p.site.waitReport(t, b.session, "closed")
 	if r["filesSaved"] != float64(3) {
 		t.Fatalf("closed report: %v", r)
+	}
+}
+
+// The media API of the "unlimited" update takes the finished file over by name.
+func TestIngestMovesTheFile(t *testing.T) {
+	p := startPi(t)
+	p.api.ingestDir = p.s.cfg.tmpDir
+	b := newBrowser(t)
+	b.connect(p)
+	b.hello()
+	content := randomBytes(2*1024*1024 + 77)
+	r := b.sendFile(1, "clip.mp4", content, nil)
+	if r.msg["ok"] != true || r.msg["savedAs"] != "clip.mp4" || !bytes.Equal(p.api.saved["clip.mp4"], content) {
+		t.Fatalf("result: %v", r.msg)
+	}
+	if p.api.calls != 0 || len(p.tmpFiles(t)) != 0 {
+		t.Fatal("the file was also uploaded, or left behind")
+	}
+}
+
+// No size limit but the free space; an older media API keeps its 500 MB limit.
+func TestLargeFilesNeedOnlyFreeSpace(t *testing.T) {
+	p := startPi(t)
+	b := newBrowser(t)
+	b.connect(p)
+	if n, _ := integer(b.hello().msg, "maxFileBytes"); n != maxFileBytes {
+		t.Fatalf("maxFileBytes %d", n)
+	}
+	const gib = int64(1) << 30
+	start := func(xfer uint32, size int64) frame {
+		b.ctrl(xfer, map[string]any{"t": "file-start", "name": "big.mp4", "size": size, "mime": "video/mp4", "sha256": strings.Repeat("a", 64)})
+		return b.next()
+	}
+	if r := start(1, 3*gib); r.msg["reason"] != "too-large" {
+		t.Fatalf("older media API: %v", r.msg)
+	}
+	p.api.mu.Lock()
+	p.api.ingestDir = p.s.cfg.tmpDir
+	p.api.mu.Unlock()
+	if r := start(2, 9*gib); r.msg["reason"] != "insufficient-storage" { // 8 GiB free
+		t.Fatalf("no space: %v", r.msg)
+	}
+	if r := start(3, 7*gib); r.t() != "file-accept" { // one copy only
+		t.Fatalf("7 GiB with 8 GiB free: %v", r.msg)
+	}
+}
+
+func TestLifetimeDoesNotCutATransfer(t *testing.T) {
+	p := startPi(t)
+	b := newBrowser(t)
+	b.connect(p)
+	b.hello()
+	content := randomBytes(100000)
+	sum := sha256.Sum256(content)
+	b.ctrl(1, map[string]any{"t": "file-start", "name": "a.jpg", "size": len(content), "mime": "image/jpeg", "sha256": hex.EncodeToString(sum[:])})
+	b.next()
+	b.data(1, 0, content[:50000], false)
+	p.s.mu.Lock()
+	peer := p.s.peers[b.session]
+	p.s.mu.Unlock()
+	time.Sleep(200 * time.Millisecond)
+	peer.closeWhenDone("session-expired")
+	b.data(1, 1, content[50000:], true)
+	if r := b.next("ack", "status"); r.t() != "result" || r.msg["ok"] != true {
+		t.Fatalf("the transfer was cut at the end of the session: %v", r.msg)
+	}
+	if r := b.next(); r.t() != "bye" {
+		t.Fatalf("expected bye after the file, got %v", r.msg)
 	}
 }
 

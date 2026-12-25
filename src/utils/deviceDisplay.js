@@ -62,6 +62,14 @@ export function storageView(storage, online) {
   };
 }
 
+/**
+ * Device to open a page with: the one asked for, else the customer's only display. With several
+ * displays nothing is chosen for them.
+ */
+export function initialDeviceId(devices, askedFor) {
+  return askedFor || (devices.length === 1 ? devices[0].id : '');
+}
+
 /** The storage report to show: a live status check (fresher) wins over the device list. */
 export function deviceStorage(device, statusEntry) {
   return statusEntry?.data?.storage || device?.storage || null;
