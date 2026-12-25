@@ -20,6 +20,9 @@ durations.lua read it. GET says what is frozen; POST {"deviceId", "file"} sets i
 unfreeze). The website calls it directly (Local Network Access) or through this page's window
 (message ns-lan-freeze), the same two ways it loads previews.
 
+Delete (/lan-delete): the website's Media page deletes one or many files at once, straight on this
+Pi, instead of waiting for the cloud agent's next sync. POST {"deviceId", "files": [names]}.
+
 Safety:
   - Files are accepted ONLY from the window that opened this page, and ONLY when that window's
     origin is one of ALLOWED_ORIGINS (checked on every message).
@@ -27,7 +30,8 @@ Safety:
   - It reports this Pi's device id so the website can refuse a different Pi at the same IP.
   - Strict CSP, no framing.
   - /lan-freeze POST: refused from other websites (Origin must be the N-Signage website or this
-    page), and when the device id sent does not match this Pi. Only an image or video that is
+    page), and when the device id sent does not match this Pi. /lan-delete has the same checks and
+    removes only media files directly in the media folder. Only an image or video that is
     on the Pi can be frozen.
 
 Install (MPV Pi, guide layout): copy next to app.py (/home/ns/n-signage/app/lan_upload.py) and
@@ -65,6 +69,8 @@ THUMB_KEEP_DAYS = 30
 VIDEO_EXT = {'.mp4', '.m4v', '.mov', '.mkv', '.webm', '.avi'}
 IMAGE_EXT = {'.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp'}
 # What can be frozen: images, videos the player plays, and YouTube links (their downloaded video).
+MEDIA_EXT = IMAGE_EXT | VIDEO_EXT | {'.yt'}
+MAX_DELETE = 500                    # files per /lan-delete request
 FREEZE_EXT = IMAGE_EXT | {'.mp4', '.mkv', '.mov', '.avi', '.webm', '.yt'}
 _thumb_lock = threading.Lock()      # one ffmpeg at a time: the Pi is also playing video
 
@@ -435,6 +441,28 @@ def freeze_request(body):
     return 200, {'ok': True, 'deviceId': me, 'file': name}
 
 
+def delete_request(body):
+    """Apply a POST /lan-delete body. Returns (http status, reply dict). A missing file counts as deleted."""
+    me = device_id()
+    if not isinstance(body, dict):
+        return 400, {'error': 'Bad request.'}
+    if body.get('deviceId') != me or not me:
+        return 409, {'error': 'This is a different display than the one chosen on the website.', 'deviceId': me}
+    names = body.get('files')
+    if not isinstance(names, list) or not 0 < len(names) <= MAX_DELETE:
+        return 400, {'error': f'Choose 1 to {MAX_DELETE} files.', 'deviceId': me}
+    if not all(_valid_name(n) and '\0' not in n and Path(n).suffix.lower() in MEDIA_EXT for n in names):
+        return 400, {'error': 'Bad file name.', 'deviceId': me}
+    deleted, failed = [], []
+    for name in dict.fromkeys(names):
+        try:
+            (MEDIA_DIR / name).unlink(missing_ok=True)
+            deleted.append(name)
+        except OSError:
+            failed.append({'name': name, 'error': 'The display could not delete it.'})
+    return 200, {'ok': True, 'deviceId': me, 'deleted': deleted, 'failed': failed}
+
+
 def register(app):
     @app.get('/lan-thumb/<path:name>')
     def lan_thumb(name):
@@ -461,6 +489,18 @@ def register(app):
         except ValueError:
             body = None
         status, reply = freeze_request(body)
+        return jsonify(reply), status, no_store
+
+    @app.post('/lan-delete')
+    def lan_delete():
+        no_store = {'Cache-Control': 'no-store'}
+        if not _origin_allowed(request.headers.get('Origin', '')):
+            return jsonify(error='Not allowed from this website.'), 403, no_store
+        try:
+            body = json.loads(request.get_data(cache=False, as_text=True) or '{}')
+        except ValueError:
+            body = None
+        status, reply = delete_request(body)
         return jsonify(reply), status, no_store
 
     @app.get('/lan-upload')

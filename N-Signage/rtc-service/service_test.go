@@ -136,6 +136,7 @@ type fakeAPI struct {
 	files   map[string][]byte // GET /media/<name>
 	frozen  string            // /lan-freeze state
 	lastFreeze map[string]any
+	noDelete   bool // display software without /lan-delete
 }
 
 func newFakeAPI(t *testing.T, media string) *fakeAPI {
@@ -169,6 +170,29 @@ func newFakeAPI(t *testing.T, media string) *fakeAPI {
 			w.Header().Set("Content-Type", ct)
 			w.Header().Set("Content-Length", strconv.Itoa(len(data)))
 			_, _ = w.Write(data)
+			return
+		}
+		if r.URL.Path == "/lan-delete" && r.Method == http.MethodPost {
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			var body struct {
+				DeviceID string   `json:"deviceId"`
+				Files    []string `json:"files"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if a.noDelete {
+				w.WriteHeader(404)
+				return
+			}
+			if body.DeviceID != testDevice {
+				w.WriteHeader(409)
+				return
+			}
+			for _, f := range body.Files {
+				delete(a.files, f)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "deviceId": testDevice, "deleted": body.Files, "failed": []any{}})
 			return
 		}
 		if r.URL.Path == "/lan-freeze" {

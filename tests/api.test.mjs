@@ -981,17 +981,28 @@ test('storage: the Pi own filesystem report, per device, only while online, neve
   const total = Math.round(14.7 * GiB); const used = Math.round(5.2 * GiB); const free = total - used - 700 * 1024 ** 2;
   await pi.sync({ storage: { totalBytes: total, usedBytes: used, freeBytes: free } });
   await pi2.sync({ storage: { totalBytes: 29 * GiB, usedBytes: 3 * GiB, freeBytes: 25 * GiB } });
-  assert.deepEqual((await listed(owner, pi)).storage, { totalBytes: total, usedBytes: used, freeBytes: free });
+  assert.deepEqual((await listed(owner, pi)).storage, { totalBytes: total, usedBytes: used, freeBytes: free, mediaBytes: 0, mediaCount: 0 });
+  // Media total follows the file list the Pi reports, so a small upload is visible
+  await pi.sync({ storage: { totalBytes: total, usedBytes: used, freeBytes: free },
+    media: [{ name: 'a.jpg', size: 12 * 1024 ** 2, type: 'image' }, { name: 'b.mp4', size: 7 * 1024 ** 2, type: 'video' }] });
+  const withMedia = (await listed(owner, pi)).storage;
+  assert.deepEqual([withMedia.mediaBytes, withMedia.mediaCount], [19 * 1024 ** 2, 2]);
+  // The per-display status check (used after delete/upload) must carry the same media total,
+  // including 0 files after everything is deleted
+  const st1 = await owner.call(device, { query: { deviceId: pi.deviceId, action: 'status' } });
+  assert.deepEqual([st1.body.data.storage.mediaBytes, st1.body.data.storage.mediaCount], [19 * 1024 ** 2, 2]);
+  await pi.sync({ storage: { totalBytes: total, usedBytes: used, freeBytes: free } });
   assert.equal((await listed(owner, pi2)).storage.totalBytes, 29 * GiB, 'each Pi reports independently');
   const st = await owner.call(device, { query: { deviceId: pi.deviceId, action: 'status' } });
   assert.equal(st.body.data.storage.usedBytes, used);
+  assert.deepEqual([st.body.data.storage.mediaBytes, st.body.data.storage.mediaCount], [0, 0], 'all files deleted: 0 MB, 0 files');
   assert.ok(!JSON.stringify(st.body).includes('/home/'), 'no filesystem paths exposed');
 
   // Invalid reports are dropped, not stored as zeros
   await pi.sync({ storage: { totalBytes: 0, usedBytes: 0, freeBytes: 0 } });
   assert.equal((await listed(owner, pi)).storage, null);
   await pi.sync({ storage: { totalBytes: total, usedBytes: total + 1, freeBytes: 5 } });
-  assert.deepEqual((await listed(owner, pi)).storage, { totalBytes: total, usedBytes: null, freeBytes: 5 }, 'impossible used value dropped');
+  assert.deepEqual((await listed(owner, pi)).storage, { totalBytes: total, usedBytes: null, freeBytes: 5, mediaBytes: 0, mediaCount: 0 }, 'impossible used value dropped');
   await pi.sync({}); // agent sent no storage at all
   assert.equal((await listed(owner, pi)).storage, null);
 
@@ -1066,4 +1077,44 @@ test('image durations: strict validation, other accounts and the Pi itself canno
   assert.equal((await owner.call(devices, { method: 'DELETE', query: { deviceId: pi.deviceId } })).status, 200);
   const [row] = await sql((t) => t`select image_durations from nsignage.devices where id = ${pi.deviceId}`);
   assert.deepEqual(row.image_durations, {});
+});
+
+const command = (client, pi, body) => client.call(device, { method: 'POST', query: { deviceId: pi.deviceId, action: 'command' }, body });
+const mediaOf = async (client, pi) => (await client.call(device, { query: { deviceId: pi.deviceId, action: 'media' } })).body;
+const MEDIA3 = ['a.jpg', 'b.png', 'c.mp4'].map((name) => ({ name, size: 10, type: 'image' }));
+
+test('delete: many files in one request, hidden from the list at once, no duplicates, confirmed by the Pi', async () => {
+  const { owner, pi } = await ownerWithPi('bulkdel1');
+  await pi.sync({ media: MEDIA3 });
+  const r = await command(owner, pi, { type: 'delete', filenames: ['a.jpg', 'b.png', 'a.jpg'] });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body.filenames, ['a.jpg', 'b.png']);
+  let m = await mediaOf(owner, pi);
+  assert.deepEqual(m.media.map((x) => x.name), ['c.mp4']);
+  assert.deepEqual(m.pending.sort(), ['a.jpg', 'b.png']);
+  assert.ok(Number.isFinite(m.heartbeatAgeMs));
+  assert.equal((await command(owner, pi, { type: 'delete', filenames: ['a.jpg'] })).status, 200);
+  const s = await pi.sync({ media: MEDIA3 });
+  assert.deepEqual(s.body.commands.map((c) => c.filename).sort(), ['a.jpg', 'b.png'], 'a repeated press queues nothing twice');
+  assert.equal(s.body.pollSeconds, 2);
+  // the Pi deleted a.jpg but not b.png: the failed one is shown again
+  pi.results = s.body.commands.map((c) => ({ id: c.id, ok: c.filename === 'a.jpg', filename: c.filename, error: 'busy' }));
+  assert.equal((await pi.sync({ media: MEDIA3.slice(1) })).body.commands.length, 0);
+  m = await mediaOf(owner, pi);
+  assert.deepEqual(m.media.map((x) => x.name), ['b.png', 'c.mp4']);
+  assert.deepEqual(m.pending, []);
+});
+
+test('delete: old single-file request still works; bad names, empty and oversized lists are refused whole', async () => {
+  const { owner, pi } = await ownerWithPi('bulkdel2');
+  const one = await command(owner, pi, { type: 'delete', filename: 'a.jpg' });
+  assert.equal(one.body.command.filename, 'a.jpg');
+  const st = await owner.call(device, { query: { deviceId: pi.deviceId, action: 'result', id: one.body.command.id } });
+  assert.equal(st.body.result.state, 'queued');
+  for (const filenames of [[], 'a.jpg', ['b.jpg', '../x.jpg'], [5], Array.from({ length: 101 }, (_, i) => `${i}.jpg`)]) {
+    assert.equal((await command(owner, pi, { type: 'delete', filenames })).status, 400);
+  }
+  assert.equal((await pi.sync()).body.commands.length, 1);
+  const mallory = new Client('bulkdel2m', owner.ip); await register(mallory, 'bulkdel2m');
+  assert.equal((await command(mallory, pi, { type: 'delete', filenames: ['a.jpg'] })).status, 404);
 });

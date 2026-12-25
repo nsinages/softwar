@@ -93,7 +93,7 @@ const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
  */
 export class PiSimulator {
   constructor(channel, { deviceId, sessionId, proofNonce, freeBytes = 10 * 1024 ** 3, window = 1024 * 1024, ackEvery = 256 * 1024,
-    maxFrame = MAX_FRAME, existing = [], behaviour = {}, lanes = 1, thumbs = null, media = null } = {}) {
+    maxFrame = MAX_FRAME, existing = [], behaviour = {}, lanes = 1, thumbs = null, media = null, canDelete = false } = {}) {
     // contract §6.6: ack at least every window/2 bytes (otherwise a small window deadlocks)
     Object.assign(this, { channel, deviceId, sessionId, proofNonce, freeBytes, window, ackEvery: Math.min(ackEvery, Math.floor(window / 2)), maxFrame, behaviour });
     this.helloDone = false;
@@ -107,6 +107,7 @@ export class PiSimulator {
     this.lanes = lanes;
     this.thumbs = thumbs;
     this.media = media;
+    this.canDelete = canDelete; // service 1.0.6
     this.frozen = null;
     this.cancelled = new Set();
     this.mediaChunksSent = 0;
@@ -156,6 +157,7 @@ export class PiSimulator {
         ...(this.lanes > 1 ? { lanes: this.lanes } : {}),
         ...(this.thumbs ? { thumbs: true } : {}),
         ...(this.media ? { media: true, freeze: true } : {}),
+        ...(this.canDelete ? { delete: true } : {}),
       });
     }
     if (m.t === 'ping') return this.send({ t: 'pong', n: m.n });
@@ -199,6 +201,10 @@ export class PiSimulator {
         this.frozen = m.file || null;
       }
       return this.send({ t: 'freeze', id: m.id, ok: true, file: this.frozen });
+    }
+    if (m.t === 'delete' && this.canDelete) {
+      for (const f of m.files) delete this.media[f];
+      return this.send({ t: 'delete', id: m.id, ok: true, deleted: m.files, failed: [] });
     }
     if (m.t === 'bye') return this.channel.close();
     return undefined;

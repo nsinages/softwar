@@ -127,3 +127,51 @@ func TestFullFileAndFreezeOverConnection(t *testing.T) {
 		t.Fatalf("upload after: %v", r.msg)
 	}
 }
+
+func (b *browser) deleteFiles(id int, files any) frame {
+	b.t.Helper()
+	b.ctrl(0, map[string]any{"t": "delete", "id": id, "files": files})
+	f := b.next("pong")
+	if got, _ := integer(f.msg, "id"); f.t() != "delete" || got != int64(id) {
+		b.t.Fatalf("expected delete reply %d, got %v", id, f.msg)
+	}
+	return f
+}
+
+func TestDeleteOverConnection(t *testing.T) {
+	p := startPi(t)
+	for _, n := range []string{"a.jpg", "b.mp4", "keep.jpg"} {
+		p.api.files[n] = []byte("x")
+	}
+	b := newBrowser(t)
+	b.connect(p)
+	if h := b.hello(); h.msg["delete"] != true {
+		t.Fatalf("hello does not announce delete: %v", h.msg)
+	}
+	f := b.deleteFiles(1, []string{"a.jpg", "b.mp4"})
+	if d, _ := f.msg["deleted"].([]any); f.msg["ok"] != true || len(d) != 2 {
+		t.Fatalf("delete: %v", f.msg)
+	}
+	many := make([]string, 51)
+	for i := range many {
+		many[i] = "keep.jpg"
+	}
+	for i, bad := range []any{[]string{"keep.jpg", "../x.jpg"}, []string{}, "keep.jpg", []any{5}, many} {
+		if f := b.deleteFiles(2+i, bad); f.msg["ok"] != false {
+			t.Fatalf("accepted %v: %v", bad, f.msg)
+		}
+	}
+	p.api.mu.Lock()
+	left := len(p.api.files)
+	p.api.noDelete = true
+	p.api.mu.Unlock()
+	if left != 1 {
+		t.Fatalf("%d files left, want keep.jpg only", left)
+	}
+	if f := b.deleteFiles(20, []string{"keep.jpg"}); f.msg["ok"] != false {
+		t.Fatalf("older media service: %v", f.msg)
+	}
+	if r := b.sendFile(1, "after.jpg", randomBytes(5000), nil); r.t() != "result" || r.msg["ok"] != true {
+		t.Fatalf("upload after: %v", r.msg)
+	}
+}

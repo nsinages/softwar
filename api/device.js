@@ -4,16 +4,17 @@
 //
 //   GET  action=status            last state reported by the Pi (heartbeat)
 //   GET  action=media             media files the Pi reports it has (+ legacy preview URLs)
-//   POST action=command           { type: 'delete', filename }
+//   POST action=command           { type: 'delete', filenames: [...] }  (or one: filename)
 //   GET  action=result&id=<cmd>   progress of a queued command
 //
 // Uploads use /api/transfer (checksums, cancel/retry, relay copy deleted after delivery).
 import {
-  send, handleError, httpError, readJsonBody, requireSameOrigin, isOnline, MEDIA_NAME_RX, ONLINE_WINDOW_MS,
+  send, handleError, httpError, readJsonBody, requireSameOrigin, isOnline, MEDIA_NAME_RX, ONLINE_WINDOW_MS, withMediaTotal,
 } from './_lib/cloud.js';
 import { withCustomer, requireOwnedDevice } from './_lib/auth.js';
 
 const CMD_ID_RX = /^[0-9a-f-]{36}$/i;
+const MAX_DELETE_FILES = 100;
 
 function statusAction(device, now = Date.now()) {
   const online = isOnline(device, now);
@@ -35,7 +36,7 @@ function statusAction(device, now = Date.now()) {
       agent_version: device.agentVersion,
       agent_protocol: device.protocol || 1,
       capabilities: device.capabilities || [],
-      storage: online ? device.storage || null : null,
+      storage: online && device.storage ? withMediaTotal(device.storage, device.media) : null,
       orientation: device.orientation || 'landscape',
       reported_orientation: device.reportedOrientation || null,
     },
@@ -43,12 +44,17 @@ function statusAction(device, now = Date.now()) {
 }
 
 // The website keeps no copy of any media (no previews): only the names and sizes the Pi reports.
-function mediaAction(device) {
+// Files waiting to be deleted are left out of the list (`pending` names them) until the Pi answered.
+async function mediaAction(t, device, now = Date.now()) {
+  const rows = await t`select distinct payload->>'filename' as name from nsignage.device_commands
+                       where device_id = ${device.deviceId} and type = 'delete' and state = 'queued'`;
+  const pending = new Set(rows.map((r) => r.name));
   return {
     ok: true,
     online: isOnline(device),
-    media: (device.media || []).map((m) => ({ ...m, url: null })),
-    pending: [],
+    heartbeatAgeMs: device.lastSeen ? Math.max(0, now - device.lastSeen) : null, // how old this list is
+    media: (device.media || []).filter((m) => !pending.has(m.name)).map((m) => ({ ...m, url: null })),
+    pending: [...pending],
   };
 }
 
@@ -72,7 +78,7 @@ export default async function handler(req, res) {
         throw httpError(409, notConnected, 'device-not-verified');
       }
       if (req.method === 'GET' && action === 'status') return statusAction(device);
-      if (req.method === 'GET' && action === 'media') return mediaAction(device);
+      if (req.method === 'GET' && action === 'media') return mediaAction(t, device);
       if (req.method === 'GET' && action === 'result') {
         const id = String(req.query?.id || '');
         if (!CMD_ID_RX.test(id)) throw httpError(400, 'Invalid command id');
@@ -85,12 +91,21 @@ export default async function handler(req, res) {
       if (req.method === 'POST' && action === 'command') {
         const body = readJsonBody(req);
         if (body.type !== 'delete') throw httpError(400, 'Unknown command');
-        const filename = String(body.filename || '');
-        if (!MEDIA_NAME_RX.test(filename)) throw httpError(400, 'Invalid filename');
+        const names = body.filenames === undefined ? [String(body.filename || '')] : body.filenames;
+        if (!Array.isArray(names) || !names.length || names.length > MAX_DELETE_FILES) throw httpError(400, `Choose 1 to ${MAX_DELETE_FILES} files`);
+        if (!names.every((n) => typeof n === 'string' && MEDIA_NAME_RX.test(n))) throw httpError(400, 'Invalid filename');
+        const filenames = [...new Set(names)];
         // RLS (commands_owner) only allows commands for the customer's own Pi
-        const [cmd] = await t`insert into nsignage.device_commands (device_id, type, payload)
-                              values (${deviceId}, 'delete', ${t.json({ filename })}) returning id, created_at`;
-        return { ok: true, command: { id: cmd.id, type: 'delete', filename, createdAt: cmd.created_at.getTime() } };
+        // A file already waiting to be deleted is not queued again.
+        const rows = await t`
+          insert into nsignage.device_commands (device_id, type, payload)
+          select ${deviceId}, 'delete', jsonb_build_object('filename', f.name)
+          from unnest(${filenames}::text[]) as f(name)
+          where not exists (select 1 from nsignage.device_commands c
+                            where c.device_id = ${deviceId} and c.type = 'delete' and c.state = 'queued' and c.payload->>'filename' = f.name)
+          returning id, payload, created_at`;
+        const commands = rows.map((c) => ({ id: c.id, type: 'delete', filename: c.payload.filename, createdAt: c.created_at.getTime() }));
+        return { ok: true, filenames, commands, command: commands[0] || null };
       }
       throw httpError(404, 'Unknown action');
     });

@@ -318,6 +318,29 @@ test('freeze over the connection: read, set, refuse a missing file, unfreeze', a
   assert.deepEqual(await c.ch.freeze({ set: true, file: null }), { ok: true, file: null });
 });
 
+test('delete over the connection: many files, a missing answer, older displays refuse at once', async () => {
+  const file = () => ({ bytes: new Uint8Array(5), mime: 'image/jpeg' });
+  const c = await ready({ sim: { media: { 'a.jpg': file(), 'b.jpg': file(), 'c.jpg': file() }, canDelete: true } });
+  assert.deepEqual(await c.ch.deleteFiles(['a.jpg', 'c.jpg']), { ok: true, deleted: ['a.jpg', 'c.jpg'], failed: [] });
+  assert.deepEqual(Object.keys(c.simulator.media), ['b.jpg']);
+  assert.deepEqual(await c.ch.freeze({ set: true, file: 'b.jpg' }), { ok: true, file: 'b.jpg' }, 'connection still usable');
+  const old = await ready({ sim: { media: { 'a.jpg': file() } } });
+  await assert.rejects(old.ch.deleteFiles(['a.jpg']), { reason: 'delete-unsupported' });
+});
+
+test('uploader: a delete given up while connecting never reaches the display', async () => {
+  const media = { 'a.jpg': { bytes: new Uint8Array(5), mime: 'image/jpeg' } };
+  const w = fakeWorld({ [DEV]: { simOpts: { media, canDelete: true } } });
+  const up = createP2PUploader(w.deps);
+  const ctrl = new AbortController();
+  const p = up.deleteP2P(piDevice(DEV), ['a.jpg'], { signal: ctrl.signal });
+  ctrl.abort();
+  await assert.rejects(p, { reason: 'cancelled' });
+  assert.ok(media['a.jpg']);
+  assert.deepEqual(await up.deleteP2P(piDevice(DEV), ['a.jpg']), { ok: true, deleted: ['a.jpg'], failed: [] });
+  up.closeAll();
+});
+
 test('a lost connection mid-transfer fails the file (no silent retry) and later sends fail fast', async () => {
   const c = await ready({ sim: { behaviour: { closeAfterBytes: 100_000 } } });
   await assert.rejects(send(c.ch, jpeg(500_000)), (e) => e.reason === 'connection-lost' && e.started === true);

@@ -170,19 +170,33 @@ export class RtcUploadChannel {
    * on `file` (null = unfreeze). → { ok, file } | { ok:false, error }
    */
   freeze({ set = false, file = null } = {}, timeoutMs = 20000) {
+    if (!this.closed && !this.supportsMedia()) return Promise.reject(new RtcTransferError('media-unsupported', 'This display does not take Freeze over the internet yet.'));
+    return this._ask('freeze', set ? { t: 'freeze-set', file: file || null } : { t: 'freeze-get' }, timeoutMs);
+  }
+
+  /**
+   * Delete media files from the display (service 1.0.6+, §6.6d; at most 50 names per call).
+   * → { ok, deleted: [names], failed: [{ name, error }] } | { ok:false, error }
+   */
+  deleteFiles(names, timeoutMs = 20000) {
+    if (!this.closed && this.helloMsg?.delete !== true) return Promise.reject(new RtcTransferError('delete-unsupported', 'This display does not delete over the internet connection yet.'));
+    return this._ask('delete', { t: 'delete', files: names }, timeoutMs);
+  }
+
+  /** One request with one answer (of type `kind`). */
+  _ask(kind, msg, timeoutMs) {
     return new Promise((resolve, reject) => {
       if (this.closed) { reject(new RtcTransferError(this.closeReason?.reason || 'connection-lost', 'closed')); return; }
-      if (!this.supportsMedia()) { reject(new RtcTransferError('media-unsupported', 'This display does not take Freeze over the internet yet.')); return; }
       this.reqSeq += 1;
       const id = this.reqSeq;
-      const w = { kind: 'freeze' };
+      const w = { kind };
       const done = (fn, v) => { clearTimeout(w.timer); this.requests.delete(id); fn(v); };
       w.resolve = (v) => done(resolve, v);
       w.reject = (e) => done(reject, e);
-      w.timer = setTimeout(() => w.reject(new RtcTransferError('freeze-timeout', 'The display did not answer in time.')), timeoutMs);
+      w.timer = setTimeout(() => w.reject(new RtcTransferError(`${kind}-timeout`, 'The display did not answer in time.')), timeoutMs);
       this.requests.set(id, w);
       try {
-        this._send(encodeCtrl(set ? { t: 'freeze-set', id, file: file || null } : { t: 'freeze-get', id }));
+        this._send(encodeCtrl({ ...msg, id }));
       } catch (err) {
         w.reject(err instanceof RtcTransferError ? err : new RtcTransferError('connection-lost', err?.message));
       }
@@ -225,6 +239,13 @@ export class RtcUploadChannel {
       w.resolve(m.ok === true
         ? { ok: true, file: typeof m.file === 'string' && m.file ? m.file : null }
         : { ok: false, error: typeof m.error === 'string' ? m.error.slice(0, 300) : 'The display could not change Freeze.' });
+      return;
+    }
+    if (m.t === 'delete') {
+      w.resolve(m.ok === true && Array.isArray(m.deleted)
+        ? { ok: true, deleted: m.deleted.filter((n) => typeof n === 'string'),
+          failed: (Array.isArray(m.failed) ? m.failed : []).filter((f) => typeof f?.name === 'string').map((f) => ({ name: f.name, error: String(f.error || 'The display could not delete it.').slice(0, 200) })) }
+        : { ok: false, error: typeof m.error === 'string' ? m.error.slice(0, 300) : 'The display could not delete the files.' });
       return;
     }
     if (m.ok === false) {
@@ -402,7 +423,7 @@ export class RtcUploadChannel {
           else w.reject(new RtcTransferError('lane-refused', 'The display refused the lane.'));
           break;
         }
-        case 'thumb': case 'media': case 'freeze': this._onReply(m); break;
+        case 'thumb': case 'media': case 'freeze': case 'delete': this._onReply(m); break;
         case 'error': this._lost(typeof m.reason === 'string' ? m.reason.slice(0, 40) : 'protocol', 'The display reported a connection error.'); return;
         case 'bye': this._lost('connection-lost', 'The display closed the direct connection.'); return;
         default: break; // unknown connection-level messages are ignored (forward compatible)

@@ -196,33 +196,33 @@ export default function Settings({ user }) {
 
         {/* Reset Database Section (LAN mode only: in cloud mode devices are kept in the cloud) */}
         {!cloud && (
-        <div className="card" style={{ borderColor: 'rgba(239, 68, 68, 0.25)' }}>
-          <div className="card-header">
-            <div className="card-title" style={{ color: 'var(--danger)' }}>
-              <AlertTriangle size={18} />
-              <span>Remove All Devices</span>
+          <div className="card" style={{ borderColor: 'rgba(239, 68, 68, 0.25)' }}>
+            <div className="card-header">
+              <div className="card-title" style={{ color: 'var(--danger)' }}>
+                <AlertTriangle size={18} />
+                <span>Remove All Devices</span>
+              </div>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
+              <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+                Remove every registered device from this dashboard (stored in this browser). The Raspberry Pis and their media files are not affected.
+              </p>
+              <div>
+                <button
+                  type="button"
+                  className="btn btn-danger btn-sm"
+                  onClick={handleResetData}
+                >
+                  <Trash2 size={13} /> Remove All Devices
+                </button>
+              </div>
+              {resetSaved && (
+                <span className="badge badge-success" style={{ alignSelf: 'flex-start' }}>
+                  <Check size={12} /> All devices removed. Reloading…
+                </span>
+              )}
             </div>
           </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
-            <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-              Remove every registered device from this dashboard (stored in this browser). The Raspberry Pis and their media files are not affected.
-            </p>
-            <div>
-              <button
-                type="button"
-                className="btn btn-danger btn-sm"
-                onClick={handleResetData}
-              >
-                <Trash2 size={13} /> Remove All Devices
-              </button>
-            </div>
-            {resetSaved && (
-              <span className="badge badge-success" style={{ alignSelf: 'flex-start' }}>
-                <Check size={12} /> All devices removed. Reloading…
-              </span>
-            )}
-          </div>
-        </div>
         )}
 
         {/* Save Settings Action Bar */}

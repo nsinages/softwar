@@ -13,9 +13,10 @@ import {
   AlertTriangle,
   Loader2,
   Snowflake,
+  Trash2,
 } from 'lucide-react';
 import { getDevices } from '../data/store';
-import { getPiMedia, getPiStatus, deleteMedia } from '../api/piApi';
+import { getPiMedia, getPiStatus, deleteMediaFiles } from '../api/piApi';
 import MediaCard from '../components/MediaCard';
 import { previewBridgeEligible, openBridgeWindow, closeBridgeWindow, loadPreviewsViaBridge, loadFileViaBridge, cachedLanPreview,
   loadPreviewsDirect, loadPreviewsRemote, fetchFromDisplay, directWorks, freezeDirect, freezeViaBridge } from '../api/lanBridge';
@@ -24,6 +25,7 @@ import { armRemoteUpload } from '../api/webrtcApi';
 import ConfirmModal from '../components/ConfirmModal';
 import { isCloudDevice, cloudSetImageDuration } from '../api/cloudApi';
 import StatusBadge from '../components/StatusBadge';
+import { deviceName } from '../utils/deviceDisplay';
 
 // Display on another network: the same-Wi-Fi try can wait for its timeout, so the remote way starts
 // after this long when no same-Wi-Fi picture has arrived yet.
@@ -45,6 +47,12 @@ function remoteError(err, what = 'This') {
   return `${what} did not work over the internet (${err?.message || 'connection problem'}). Press Refresh and try again.`;
 }
 
+// Files the display could only be asked to delete through the website: how long to watch for its answer
+const QUEUED_CHECK_MS = 5000;
+const QUEUED_WATCH_MS = 90000;
+const files = (n) => `${n} file${n === 1 ? '' : 's'}`;
+const nameOf = (m) => m.filename || m.name;
+
 const mb = (n) => (n / 1048576).toFixed(n < 10485760 ? 1 : 0);
 
 export default function Media() {
@@ -62,8 +70,13 @@ export default function Media() {
   const [piStatus, setPiStatus] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [deleteTarget, setDeleteTarget] = useState(null);
-  const [deleteLoading, setDeleteLoading] = useState(false);
+  // Deleting: the names waiting for confirmation, the ones being deleted now, and the result line
+  const [deleteTargets, setDeleteTargets] = useState([]);
+  const [deleting, setDeleting] = useState(() => new Set());
+  const [deleteNote, setDeleteNote] = useState(null); // { text, error }
+  // Select mode: tick many files, then delete them together
+  const [selecting, setSelecting] = useState(false);
+  const [selected, setSelected] = useState(() => new Set());
   const [previewMedia, setPreviewMedia] = useState(null);
   const [previewUrl, setPreviewUrl] = useState('');
   const [filterType, setFilterType] = useState('all');
@@ -172,22 +185,73 @@ export default function Media() {
     }
   }, [fetchAll, selectedDevice]);
 
+  // Another display: nothing of the previous one stays selected or shown
+  const currentDeviceId = useRef('');
+  useEffect(() => {
+    currentDeviceId.current = selectedDevice?.id || '';
+    setSelecting(false);
+    setSelected(new Set());
+    setDeleteTargets([]);
+    setDeleting(new Set());
+    setDeleteNote(null);
+  }, [selectedDevice]);
+
+  function toggleSelected(media) {
+    const name = nameOf(media);
+    setSelected((s) => {
+      const next = new Set(s);
+      if (!next.delete(name)) next.add(name);
+      return next;
+    });
+  }
+
+  function stopSelecting() {
+    setSelecting(false);
+    setSelected(new Set());
+  }
+
+  function askDelete(names) {
+    if (!names.length) return;
+    setDeleteTargets(names);
+    // keep the display ready to answer quickly, also when this page has been open for a while
+    if (p2pAvailable(selectedDevice)) armRemoteUpload([selectedDevice.piDeviceId]);
+  }
+
   async function handleDelete() {
-    if (!deleteTarget || !selectedDevice) return;
-    setDeleteLoading(true);
-    const filename = deleteTarget.filename || deleteTarget.name;
-    const result = await deleteMedia(selectedDevice, filename);
-    setDeleteLoading(false);
-    if (!result.ok) {
-      setError(result.error);
-      setDeleteTarget(null);
+    const device = selectedDevice;
+    const names = deleteTargets;
+    if (!device || !names.length) return;
+    const here = () => currentDeviceId.current === device.id;
+    setDeleteTargets([]);
+    stopSelecting();
+    setDeleteNote(null);
+    setDeleting((s) => new Set([...s, ...names]));
+    const { deleted, queued, failed } = await deleteMediaFiles(device, names);
+    if (!here()) return;
+    setDeleting((s) => new Set([...s].filter((n) => !names.includes(n))));
+    const gone = new Set([...deleted, ...queued]);
+    if (gone.size) setMediaList((ml) => ml.filter((m) => !gone.has(nameOf(m))));
+    const problem = failed.length ? `${files(failed.length)} could not be deleted (${failed[0].name}: ${failed[0].error})` : '';
+    if (!queued.length) {
+      setDeleteNote({ text: [deleted.length && `${files(deleted.length)} deleted.`, problem].filter(Boolean).join(' '), error: Boolean(problem) });
       return;
     }
-    setDeleteTarget(null);
-    setMediaList(ml => ml.filter(m => (m.filename || m.name) !== filename));
-    // Refresh status to update media count
-    const statusResult = await getPiStatus(selectedDevice);
-    setPiStatus(statusResult);
+    setDeleteNote({ text: `${files(queued.length)} will be removed from the display at its next check, within about a minute. ${problem}`, error: Boolean(problem) });
+    // Watch for the display's answer in the background
+    const until = Date.now() + QUEUED_WATCH_MS;
+    while (Date.now() < until) {
+      await new Promise((r) => { setTimeout(r, QUEUED_CHECK_MS); });
+      if (!here()) return;
+      const r = await getPiMedia(device);
+      if (!here()) return;
+      if (!r.ok || queued.some((n) => r.pending.includes(n))) continue;
+      const kept = r.data.filter((m) => queued.includes(nameOf(m)));
+      if (kept.length) setMediaList((ml) => [...ml.filter((m) => !queued.includes(nameOf(m))), ...kept]);
+      const left = kept.length ? `The display could not delete ${files(kept.length)} (${nameOf(kept[0])}).` : `${files(deleted.length + queued.length)} deleted.`;
+      setDeleteNote({ text: [left, problem].filter(Boolean).join(' '), error: Boolean(kept.length || problem) });
+      return;
+    }
+    setDeleteNote({ text: `The display has not answered yet. It deletes ${files(queued.length)} as soon as it is online. ${problem}`, error: true });
   }
 
   const filteredMedia = useMemo(() => {
@@ -206,6 +270,8 @@ export default function Media() {
     }
     return list;
   }, [mediaList, filterType, searchQ]);
+
+  const allShownSelected = filteredMedia.length > 0 && filteredMedia.every((m) => selected.has(nameOf(m)));
 
   const previewable = Boolean(selectedDevice && previewBridgeEligible(selectedDevice));
   const missingPreviews = previewable && mediaList.some(m => !cachedLanPreview(selectedDevice, m));
@@ -437,7 +503,7 @@ export default function Media() {
               <option value="">— Select a Raspberry Pi ({devices.length} available) —</option>
               {devices.map(d => (
                 <option key={d.id} value={d.id}>
-                  {d.deviceId} {d.nickName ? `(${d.nickName})` : ''} · {d.ip}
+                  {deviceName(d)} · {d.ip}
                 </option>
               ))}
             </select>
@@ -459,7 +525,7 @@ export default function Media() {
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
                   <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Files on Pi</span>
                   <strong style={{ fontSize: 'var(--text-sm)', color: 'var(--text-primary)' }}>
-                    {piStatus.data?.media_count ?? mediaList.length}
+                    {error ? piStatus.data?.media_count ?? 0 : mediaList.length}
                   </strong>
                 </div>
               )}
@@ -581,10 +647,51 @@ export default function Media() {
               </div>
             </div>
 
+            {mediaList.length > 0 && (
+              <button
+                className={`btn btn-sm ${selecting ? 'btn-secondary' : 'btn-danger'}`}
+                onClick={() => (selecting ? stopSelecting() : setSelecting(true))}
+                aria-pressed={selecting}
+                title={selecting ? 'Stop without deleting' : 'Choose one or more files to delete'}
+              >
+                {selecting ? <X size={13} /> : <Trash2 size={13} />} {selecting ? 'Cancel' : 'Delete'}
+              </button>
+            )}
+
             <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
               Showing {filteredMedia.length} of {mediaList.length} file{mediaList.length !== 1 ? 's' : ''}
             </span>
           </div>
+
+          {selecting && (
+            <div
+              role="toolbar"
+              aria-label="Selected files"
+              style={{
+                position: 'sticky', top: 8, zIndex: 5,
+                display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap',
+                padding: '10px 14px', marginBottom: 'var(--space-4)', borderRadius: 'var(--radius-md)',
+                background: 'var(--bg-card)', border: '1px solid var(--border)', boxShadow: 'var(--shadow-xs)',
+              }}
+            >
+              <strong style={{ flex: 1, minWidth: 120, fontSize: 'var(--text-sm)' }}>
+                {selected.size ? `${files(selected.size)} selected` : 'Select the files to delete'}
+              </strong>
+              <button
+                className="btn btn-secondary btn-sm"
+                onClick={() => setSelected(allShownSelected ? new Set() : new Set([...selected, ...filteredMedia.map(nameOf)]))}
+                disabled={!filteredMedia.length}
+              >
+                {allShownSelected ? 'Clear all' : `Select all (${filteredMedia.length})`}
+              </button>
+              <button className="btn btn-danger btn-sm" onClick={() => askDelete([...selected])} disabled={!selected.size}>
+                <Trash2 size={13} /> {selected.size ? `Delete ${files(selected.size)}` : 'Delete'}
+              </button>
+            </div>
+          )}
+          {deleteNote && (
+            <p role="status" style={{ color: deleteNote.error ? 'var(--danger)' : 'var(--text-secondary)', fontSize: 13, margin: '0 0 12px' }}>{deleteNote.text}</p>
+          )}
 
           {/* Media Grid */}
           {filteredMedia.length === 0 ? (
@@ -652,7 +759,9 @@ export default function Media() {
                     device={selectedDevice}
                     isCurrent={currentMedia === filename}
                     lanPreview={cachedLanPreview(selectedDevice, media)}
-                    onDelete={m => setDeleteTarget(m)}
+                    deleting={deleting.has(filename)}
+                    selected={selected.has(filename)}
+                    onSelect={selecting ? toggleSelected : undefined}
                     onPreview={openPreview}
                     duration={durations[filename]}
                     onDurationChange={canSetDurations ? handleDurationChange : undefined}
@@ -670,21 +779,25 @@ export default function Media() {
 
       {/* Delete Confirmation Modal */}
       <ConfirmModal
-        isOpen={!!deleteTarget}
-        onClose={() => setDeleteTarget(null)}
+        isOpen={deleteTargets.length > 0}
+        onClose={() => setDeleteTargets([])}
         onConfirm={handleDelete}
-        isLoading={deleteLoading}
-        title="Delete Media File"
+        title={deleteTargets.length > 1 ? `Delete ${deleteTargets.length} Media Files` : 'Delete Media File'}
         message={
           <span>
             Are you sure you want to delete{' '}
-            <strong>{deleteTarget?.filename || deleteTarget?.name}</strong> from{' '}
-            <strong>{selectedDevice?.deviceId}</strong>?
+            <strong style={{ overflowWrap: 'anywhere' }}>{deleteTargets.length > 1 ? files(deleteTargets.length) : deleteTargets[0]}</strong> from{' '}
+            <strong>{deviceName(selectedDevice)}</strong>?
             <br /><br />
-            This will permanently remove the file from the Raspberry Pi storage.
+            {deleteTargets.length > 1 && (
+              <span style={{ display: 'block', marginBottom: 12, overflowWrap: 'anywhere' }}>
+                {deleteTargets.slice(0, 5).join(', ')}{deleteTargets.length > 5 ? ` and ${deleteTargets.length - 5} more` : ''}
+              </span>
+            )}
+            This will permanently remove {deleteTargets.length > 1 ? 'these files' : 'the file'} from the Raspberry Pi storage.
           </span>
         }
-        confirmLabel="Delete File"
+        confirmLabel={deleteTargets.length > 1 ? `Delete ${deleteTargets.length} Files` : 'Delete File'}
         variant="danger"
       />
 

@@ -246,7 +246,7 @@ export async function cloudStatus(device) {
 export async function cloudMedia(device) {
   try {
     const res = await axios.get(deviceUrl(device, 'media'), { timeout: 15000 });
-    return { ok: true, data: res.data.media || [], pending: res.data.pending || [], online: res.data.online };
+    return { ok: true, data: res.data.media || [], pending: res.data.pending || [], online: res.data.online, reportAgeMs: res.data.heartbeatAgeMs ?? null };
   } catch (error) {
     return { ok: false, error: cloudError(error, 'Fetch media') };
   }
@@ -255,37 +255,14 @@ export async function cloudMedia(device) {
 // Uploads to cloud devices go through ./transferApi.js (direct, encrypted transfers with
 // checksums, cancel/retry, and success only after the Pi confirms).
 
-async function sendCommand(device, command) {
-  const res = await axios.post(deviceUrl(device, 'command'), command, { timeout: 15000 });
-  return res.data.command;
-}
-
-async function commandResult(device, id) {
-  const res = await axios.get(deviceUrl(device, 'result', `&id=${encodeURIComponent(id)}`), { timeout: 10000 });
-  return res.data;
-}
-
-/** Wait until the Pi reports a command as done/failed (or give up). */
-async function waitForCommand(device, id, timeoutMs) {
-  const until = Date.now() + timeoutMs;
-  while (Date.now() < until) {
-    await new Promise((r) => setTimeout(r, 2000));
-    try {
-      const { result } = await commandResult(device, id);
-      if (result.state === 'done' || result.state === 'failed') return result;
-    } catch {
-      // transient network error — keep waiting
-    }
-  }
-  return { state: 'queued' };
-}
-
-export async function cloudDelete(device, filename) {
+/**
+ * Queue files for deletion: the display deletes them at its next check with the website (cloudMedia
+ * lists them as `pending` until it answered). The fallback of src/api/mediaDelete.js.
+ */
+export async function cloudQueueDelete(device, filenames) {
   try {
-    const cmd = await sendCommand(device, { type: 'delete', filename });
-    const result = await waitForCommand(device, cmd.id, 20000);
-    if (result.state === 'failed') return { ok: false, error: `Delete failed on the Raspberry Pi: ${result.error}` };
-    return { ok: true, data: { queued: result.state !== 'done' } };
+    await axios.post(deviceUrl(device, 'command'), { type: 'delete', filenames }, { timeout: 15000 });
+    return { ok: true };
   } catch (error) {
     return { ok: false, error: cloudError(error, 'Delete') };
   }

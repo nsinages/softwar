@@ -28,7 +28,7 @@ import StatusBadge from '../components/StatusBadge';
 import ConfirmModal from '../components/ConfirmModal';
 import PiDiscoveryPanel from '../components/PiDiscoveryPanel';
 import { OrientationBadge, OrientationPicker, StorageMeter } from '../components/DeviceDisplayInfo';
-import { orientationOf, ORIENTATION_HINT } from '../utils/deviceDisplay';
+import { orientationOf, ORIENTATION_HINT, deviceName } from '../utils/deviceDisplay';
 import { isValidPiName, piNameMatch, PI_NAME_HINT } from '../../shared/piName';
 
 const EMPTY_FORM = {
@@ -531,7 +531,7 @@ export default function Devices() {
                         </div>
                         <div>
                           <div style={{ fontWeight: 'var(--weight-semibold)', color: 'var(--text-primary)' }}>
-                            {device.deviceId}
+                            {deviceName(device)}
                           </div>
                           {(device.hostname || device.location) && (
                             <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
@@ -862,7 +862,7 @@ export default function Devices() {
         title="Delete Device"
         message={
           <span>
-            Are you sure you want to remove <strong>{deleteTarget?.deviceId}</strong>?
+            Are you sure you want to remove <strong>{deviceName(deleteTarget)}</strong>?
             <br /><br />
             {cloud
               ? 'This removes the display from your account and cancels its unfinished transfers. Media already on the Raspberry Pi stays there and keeps playing. You can add it again later.'

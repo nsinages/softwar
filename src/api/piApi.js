@@ -6,11 +6,14 @@
 import axios from 'axios';
 import { getSettings } from '../data/store';
 import {
-  isCloudDevice, cloudMedia, cloudDelete, cloudStatus,
+  isCloudDevice, cloudMedia, cloudQueueDelete, cloudStatus,
 } from './cloudApi';
 import { checkLocalHealth } from './localHealth';
 import { cloudStatusEntry } from '../utils/deviceStatus';
 import { sendFileDirect } from './transferApi';
+import { previewBridgeEligible, directWorks, deleteDirect } from './lanBridge';
+import { p2pAvailable, deleteP2P } from './p2pUpload';
+import { createMediaDeleter, createDeletedMemory } from './mediaDelete';
 import { MEDIA_TYPES, IMAGE_EXTS, VIDEO_EXTS, checkMediaFile } from '../../shared/mediaTypes';
 
 const STATUS_TIMEOUT = 5000;    // 5s for status checks
@@ -144,7 +147,11 @@ export async function getPiStatus(device, { fresh = true } = {}) {
  * @returns {Promise<{ok: boolean, data?: Array, error?: string}>}
  */
 export async function getPiMedia(device) {
-  if (isCloudDevice(device)) return cloudMedia(device);
+  if (isCloudDevice(device)) {
+    const r = await cloudMedia(device);
+    // just deleted straight from the display: its last report may still name those files
+    return r.ok ? { ...r, data: deletedMemory.filter(device.piDeviceId, r.data, r.reportAgeMs) } : r;
+  }
   try {
     const res = await axios.get(`${piUrl(device.ip, devicePort(device))}/api/media`, {
       timeout: DEFAULT_TIMEOUT,
@@ -208,24 +215,46 @@ export async function uploadMedia(device, file, onProgress = null) {
 // =============================================
 // DELETE /api/media/<filename>
 // =============================================
+const deletedMemory = createDeletedMemory({
+  storage: { getItem: (k) => sessionStorage.getItem(k), setItem: (k, v) => sessionStorage.setItem(k, v) },
+});
+const removeFromCloudDevice = createMediaDeleter({
+  lanEligible: previewBridgeEligible, lanWorks: directWorks, deleteLan: deleteDirect,
+  p2pAvailable, deleteP2P, deleteCloud: cloudQueueDelete,
+});
+
 /**
- * Delete a media file from a Raspberry Pi.
+ * Delete media files from a Raspberry Pi.
  * @param {{ip: string, port?: number}} device
- * @param {string} filename - Filename to delete
- * @returns {Promise<{ok: boolean, data?: object, error?: string}>}
+ * @param {string[]} filenames
+ * @returns {Promise<{deleted: string[], queued: string[], failed: Array<{name: string, error: string}>}>}
+ *   queued: the display deletes them at its next check with the website (up to about a minute)
  */
-export async function deleteMedia(device, filename) {
-  if (!filename) return { ok: false, error: 'No filename provided.' };
-  if (isCloudDevice(device)) return cloudDelete(device, filename);
-  try {
-    const res = await axios.delete(
-      `${piUrl(device.ip, devicePort(device))}/api/media/${encodeURIComponent(filename)}`,
-      { timeout: DEFAULT_TIMEOUT, headers: authHeaders() }
-    );
-    return { ok: true, data: res.data };
-  } catch (error) {
-    return { ok: false, error: normalizeError(error, 'Delete') };
+export async function deleteMediaFiles(device, filenames) {
+  if (isCloudDevice(device)) {
+    const r = await removeFromCloudDevice(device, filenames);
+    if (r.deleted.length) deletedMemory.add(device.piDeviceId, r.deleted);
+    return r;
   }
+  const deleted = [];
+  const failed = [];
+  const todo = [...filenames];
+  const worker = async () => {
+    while (todo.length) {
+      const name = todo.shift();
+      try {
+        await axios.delete(
+          `${piUrl(device.ip, devicePort(device))}/api/media/${encodeURIComponent(name)}`,
+          { timeout: DEFAULT_TIMEOUT, headers: authHeaders() }
+        );
+        deleted.push(name);
+      } catch (error) {
+        failed.push({ name, error: normalizeError(error, 'Delete') });
+      }
+    }
+  };
+  await Promise.all([worker(), worker(), worker()]);
+  return { deleted, queued: [], failed };
 }
 
 // =============================================

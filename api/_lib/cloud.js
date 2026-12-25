@@ -24,9 +24,11 @@ import crypto from 'node:crypto';
 //   owned, idle Pi    → IDLE_POLL_SECONDS (default 60 s: ~60 requests/hour per Pi)
 //   unclaimed Pi      → UNCLAIMED_POLL_SECONDS (15 s, so Find IP / pairing feel instant while adding it)
 //   commands pending  → BUSY_POLL_SECONDS
+//   owner on the Media / Upload page (Pi armed, ≤ 5 min) → ARMED_POLL_SECONDS, so queued deletes are quick
 export const IDLE_POLL_SECONDS = Math.min(300, Math.max(5, Number(process.env.NSIGNAGE_IDLE_POLL_SECONDS) || 60));
 export const UNCLAIMED_POLL_SECONDS = Math.min(IDLE_POLL_SECONDS, 15);
 export const BUSY_POLL_SECONDS = 2;
+export const ARMED_POLL_SECONDS = Math.min(IDLE_POLL_SECONDS, 10);
 // Seen within this → online: three missed idle syncs, never below the old 60 s
 export const ONLINE_WINDOW_MS = Math.max(60_000, IDLE_POLL_SECONDS * 3 * 1000);
 export const NEARBY_WINDOW_MS = 2 * 60_000;      // Find Pi: Pi synced from this network within 2 min (unclaimed Pis sync every 15 s)
@@ -257,12 +259,19 @@ export function publicView(device, now = Date.now()) {
     capabilities: device.capabilities || [],
     // Storage only while the Pi is online: an old report may be badly out of date, so the UI
     // says "Storage unavailable" instead of showing stale numbers
-    storage: !saved && isOnline(device, now) ? device.storage || null : null,
+    storage: !saved && isOnline(device, now) && device.storage ? withMediaTotal(device.storage, device.media) : null,
     orientation: device.orientation || 'landscape',
     reportedOrientation: device.reportedOrientation || null,
     imageDurations: device.imageDurations || {},
     method: 'cloud',
   };
+}
+
+/** Storage plus the media folder's total, from the file list the Pi reports on every sync. */
+export function withMediaTotal(storage, media) {
+  const files = Array.isArray(media) ? media : [];
+  const mediaBytes = files.reduce((sum, m) => sum + (Number.isSafeInteger(m?.size) && m.size >= 0 ? m.size : 0), 0);
+  return { ...storage, mediaBytes, mediaCount: files.length };
 }
 
 export function hasCapability(device, name) {

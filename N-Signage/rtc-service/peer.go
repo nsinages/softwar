@@ -362,7 +362,7 @@ func (p *peer) onHello(m map[string]any) {
 		"t": "hello", "proto": protocolV, "service": serviceName, "version": version,
 		"deviceId": p.s.deviceID, "sessionId": p.o.SessionID, "proof": p.o.ProofNonce,
 		"maxFrame": frame, "maxFileBytes": p.fileLimit(), "freeBytes": free, "window": defaultWindow,
-		"lanes": maxLanes, "thumbs": true, "media": true, "freeze": true,
+		"lanes": maxLanes, "thumbs": true, "media": true, "freeze": true, "delete": true,
 	})
 	p.touch()
 	logf("session %s: browser verified the session (hello)", p.id)
@@ -393,6 +393,8 @@ func (p *peer) onConnCtrl(m map[string]any) {
 		p.onFreeze(m, false)
 	case "freeze-set":
 		p.onFreeze(m, true)
+	case "delete":
+		p.onDelete(m)
 	case "bye":
 		p.close("bye", false)
 	case "error":

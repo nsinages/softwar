@@ -7,6 +7,8 @@ package main
 //	browser → {t:"media-get", id, name}                Pi → {t:"media", id, i, n, size, mime, data} × n
 //	                                                        or {t:"media", id, ok:false, reason}
 //	browser → {t:"media-cancel", id}                   (preview window closed: the Pi stops sending)
+//	browser → {t:"delete", id, files:[names]}          Pi → {t:"delete", id, ok:true, deleted, failed}   (1.0.6+)
+//	                                                        or {t:"delete", id, ok:false, error}
 //
 // Freeze goes through the Pi's own lan_upload.py /lan-freeze on loopback (same checks, same
 // data/freeze.json, never the website). The full file comes from the media API's GET /media/<name>,
@@ -105,6 +107,60 @@ func (p *peer) callFreeze(set bool, file any) map[string]any {
 		return map[string]any{"ok": true, "file": nil}
 	}
 	return map[string]any{"ok": true, "file": name}
+}
+
+// ---- Delete media files ------------------------------------------------------------------------
+
+const maxDeleteFiles = 50 // names and answer fit one control frame
+
+func (p *peer) onDelete(m map[string]any) {
+	id, ok := requestID(m)
+	if !ok {
+		p.fatal("protocol", "delete needs an id")
+		return
+	}
+	raw, _ := m["files"].([]any)
+	valid := len(raw) > 0 && len(raw) <= maxDeleteFiles
+	for _, v := range raw {
+		name, isStr := v.(string)
+		valid = valid && isStr && thumbName(name)
+	}
+	if !valid {
+		p.sendCtrl(0, map[string]any{"t": "delete", "id": id, "ok": false, "error": "Bad file list."})
+		return
+	}
+	p.touch()
+	go func() {
+		reply := p.callDelete(raw)
+		reply["t"], reply["id"] = "delete", id
+		p.sendCtrl(0, reply)
+	}()
+}
+
+// callDelete asks the Pi's own lan_upload.py /lan-delete (same name checks, same media folder).
+func (p *peer) callDelete(files []any) map[string]any {
+	fail := map[string]any{"ok": false, "error": "The display could not delete the files."}
+	raw, _ := json.Marshal(map[string]any{"deviceId": p.s.deviceID, "files": files})
+	res, err := lanClient.Post(p.s.cfg.apiURL+"/lan-delete", "application/json", bytes.NewReader(raw))
+	if err != nil {
+		return fail
+	}
+	defer res.Body.Close()
+	var data struct {
+		DeviceID string           `json:"deviceId"`
+		Deleted  []string         `json:"deleted"`
+		Failed   []map[string]any `json:"failed"`
+	}
+	if res.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(res.Body, 256<<10)).Decode(&data) != nil || data.DeviceID != p.s.deviceID {
+		return fail
+	}
+	if data.Deleted == nil {
+		data.Deleted = []string{}
+	}
+	if data.Failed == nil {
+		data.Failed = []map[string]any{}
+	}
+	return map[string]any{"ok": true, "deleted": data.Deleted, "failed": data.Failed}
 }
 
 // ---- Full file for the preview window ----------------------------------------------------------

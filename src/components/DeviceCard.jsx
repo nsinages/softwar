@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import StatusBadge from './StatusBadge';
 import { StorageMeter, OrientationBadge } from './DeviceDisplayInfo';
-import { deviceStorage } from '../utils/deviceDisplay';
+import { deviceStorage, deviceName } from '../utils/deviceDisplay';
 
 function getStatus(statusEntry) {
   if (!statusEntry) return 'unknown';
@@ -90,9 +90,9 @@ export default function DeviceCard({
                 textOverflow: 'ellipsis',
                 whiteSpace: 'nowrap',
               }}
-              title={device.deviceId}
+              title={deviceName(device)}
             >
-              {device.deviceId}
+              {deviceName(device)}
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: 2 }}>
               <span className="ip-chip">{device.ip}</span>
@@ -103,7 +103,7 @@ export default function DeviceCard({
       </div>
 
       {/* Nickname pill */}
-      {device.nickName && (
+      {device.nickName && !device.cloud && (
         <div
           style={{
             display: 'flex',
