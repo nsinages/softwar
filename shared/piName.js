@@ -12,7 +12,7 @@
 /** Letters, digits, "_", "." and "-"; starts with a letter, digit or "_"; ≤ 63 chars. */
 export const PI_NAME_RX = /^[a-z0-9_][a-z0-9_.-]{0,62}$/i;
 
-export const PI_NAME_HINT = 'Use the Raspberry Pi\'s name: its Linux username or hostname (letters, numbers, "_", "." or "-"), e.g. ns001.';
+export const PI_NAME_HINT = 'Use the display\'s name: its Linux username or hostname (letters, numbers, "_", "." or "-"), e.g. ns001.';
 
 export function isValidPiName(name) {
   return typeof name === 'string' && PI_NAME_RX.test(name.trim());

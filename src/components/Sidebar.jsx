@@ -5,13 +5,12 @@ import React from 'react';
 import { NavLink } from 'react-router-dom';
 import {
   LayoutDashboard,
-  Cpu,
+  Tv,
   Film,
   UploadCloud,
   Settings,
   ChevronLeft,
   ChevronRight,
-  X,
   LogOut,
   UserRound,
 } from 'lucide-react';
@@ -20,7 +19,7 @@ import logoIcon from '../assets/logo-icon.png';
 
 const MAIN_NAV = [
   { to: '/', icon: LayoutDashboard, label: 'Dashboard' },
-  { to: '/devices', icon: Cpu, label: 'Devices' },
+  { to: '/devices', icon: Tv, label: 'Devices' },
   { to: '/media', icon: Film, label: 'Media' },
   { to: '/upload', icon: UploadCloud, label: 'Upload' },
 ];
@@ -33,34 +32,18 @@ const BOTTOM_NAV_CLOUD = [
   { to: '/account', icon: UserRound, label: 'Account' },
 ];
 
-export default function Sidebar({ collapsed, onToggle, mobileOpen, onMobileClose, user, onLogout }) {
+export default function Sidebar({ collapsed, onToggle, user, onLogout }) {
   const BOTTOM_NAV = user ? BOTTOM_NAV_CLOUD : BOTTOM_NAV_LAN;
   return (
     <>
-      {/* Mobile backdrop */}
-      <div
-        className={`mobile-backdrop ${mobileOpen ? 'open' : ''}`}
-        onClick={onMobileClose}
-        aria-hidden="true"
-      />
-
       <aside
-        className={`sidebar ${mobileOpen ? 'mobile-open' : ''} ${collapsed ? 'collapsed' : ''}`}
+        className={`sidebar ${collapsed ? 'collapsed' : ''}`}
       >
         {/* Brand Header */}
         <div className="sidebar-brand">
           {/* Full logo when expanded, square logo when collapsed */}
           <img src={logo} alt="N-Sinages — Digital Sinage Solution" className="brand-logo-img" />
           <img src={logoIcon} alt="N-Sinages" className="brand-logo-icon" />
-
-          {/* Close button visible only on mobile drawer */}
-          <button
-            onClick={onMobileClose}
-            className="btn btn-ghost btn-icon btn-sm sidebar-mobile-close"
-            aria-label="Close navigation"
-          >
-            <X size={18} />
-          </button>
         </div>
 
         {/* Main Nav Items */}
@@ -75,7 +58,6 @@ export default function Sidebar({ collapsed, onToggle, mobileOpen, onMobileClose
               key={to}
               to={to}
               end={to === '/'}
-              onClick={onMobileClose}
               className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`}
               title={label}
             >
@@ -101,7 +83,6 @@ export default function Sidebar({ collapsed, onToggle, mobileOpen, onMobileClose
             <NavLink
               key={to}
               to={to}
-              onClick={onMobileClose}
               className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`}
               title={label}
             >
@@ -121,7 +102,7 @@ export default function Sidebar({ collapsed, onToggle, mobileOpen, onMobileClose
           {onLogout && (
             <button
               type="button"
-              onClick={() => { onMobileClose?.(); onLogout(); }}
+              onClick={onLogout}
               className="sidebar-link"
               title={user?.username ? `Log out (${user.username})` : 'Log out'}
               style={{ width: '100%', background: 'none', border: 'none', cursor: 'pointer', textAlign: 'left', font: 'inherit' }}

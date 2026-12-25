@@ -24,7 +24,7 @@ function statusAction(device, now = Date.now()) {
     lastSeen: device.lastSeen,
     heartbeatAgeMs: device.lastSeen ? Math.max(0, now - device.lastSeen) : null,
     onlineWindowMs: ONLINE_WINDOW_MS,
-    error: online ? undefined : 'The Raspberry Pi has not connected to the cloud recently. Check that it is powered on and has internet access.',
+    error: online ? undefined : 'The display has not connected to the cloud recently. Check that it is powered on and has internet access.',
     data: {
       status: online ? 'online' : 'offline',
       pi_username: device.username,

@@ -328,7 +328,7 @@ export function cleanResults(results) {
     out.push({
       id: res.id,
       ok: res.ok === true,
-      error: res.ok === true ? null : String(res.error || 'Failed on the Raspberry Pi').slice(0, 300),
+      error: res.ok === true ? null : String(res.error || 'Failed on the display').slice(0, 300),
       reason: typeof res.reason === 'string' ? res.reason.slice(0, 40) : null,
       filename: typeof res.filename === 'string' ? res.filename.slice(0, 220) : null,
       sha256: typeof res.sha256 === 'string' && SHA256_RX.test(res.sha256.toLowerCase()) ? res.sha256.toLowerCase() : null,

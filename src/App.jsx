@@ -15,6 +15,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { BrowserRouter, Routes, Route, Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { ArrowLeft, Compass, Loader2, AlertTriangle, RotateCw } from 'lucide-react';
 import Sidebar from './components/Sidebar';
+import BottomNav from './components/BottomNav';
 import TopBar from './components/TopBar';
 import Dashboard from './pages/Dashboard';
 import Devices from './pages/Devices';
@@ -132,7 +133,6 @@ function CustomerShell() {
 
 function Shell({ user, onLogout, loadError, onRetry }) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const { statusMap } = usePiStatus();
   const [, setDevicesVersion] = useState(0);
 
@@ -151,8 +151,6 @@ function Shell({ user, onLogout, loadError, onRetry }) {
       <Sidebar
         collapsed={sidebarCollapsed}
         onToggle={() => setSidebarCollapsed(c => !c)}
-        mobileOpen={mobileSidebarOpen}
-        onMobileClose={() => setMobileSidebarOpen(false)}
         user={user}
         onLogout={onLogout}
       />
@@ -161,7 +159,6 @@ function Shell({ user, onLogout, loadError, onRetry }) {
           username={user?.username}
           onlineCount={onlineCount}
           totalCount={devices.length}
-          onMobileMenuToggle={() => setMobileSidebarOpen(o => !o)}
         />
         <main className="page-body">
           {loadError && (
@@ -176,13 +173,13 @@ function Shell({ user, onLogout, loadError, onRetry }) {
             </div>
           )}
           <Routes>
-            <Route path="/" element={<Dashboard user={user} onLogout={onLogout} />} />
-            <Route path="/dashboard" element={<Dashboard user={user} onLogout={onLogout} />} />
+            <Route path="/" element={<Dashboard user={user} />} />
+            <Route path="/dashboard" element={<Dashboard user={user} />} />
             <Route path="/devices" element={<Devices />} />
             <Route path="/media" element={<Media />} />
             <Route path="/upload" element={<Upload />} />
-            <Route path="/account" element={<Settings user={user} />} />
-            <Route path="/settings" element={<Settings user={user} />} />
+            <Route path="/account" element={<Settings user={user} onLogout={onLogout} />} />
+            <Route path="/settings" element={<Settings user={user} onLogout={onLogout} />} />
             <Route
               path="*"
               element={
@@ -201,6 +198,7 @@ function Shell({ user, onLogout, loadError, onRetry }) {
           </Routes>
         </main>
       </div>
+      <BottomNav user={user} />
     </div>
   );
 }

@@ -52,15 +52,6 @@ function errorText(error, context) {
 
 const post = (action, body, timeout = 20000) => axios.post(`/api/transfer?action=${action}`, body, { timeout });
 
-export async function listTransfers() {
-  try {
-    const res = await axios.get('/api/transfer?action=list', { timeout: 15000 });
-    return { ok: true, transfers: res.data.transfers || [] };
-  } catch (error) {
-    return { ok: false, error: errorText(error, 'Loading transfers') };
-  }
-}
-
 export async function getTransfer(id) {
   const res = await axios.get(`/api/transfer?action=status&id=${encodeURIComponent(id)}`, { timeout: 15000 });
   return res.data.transfer;
@@ -263,7 +254,7 @@ function finish(transfer, savedAs, emit, transferId) {
     emit({ phase: 'completed', transfer });
     return { ok: true, phase: 'completed', transfer, transferId };
   }
-  const msg = transfer?.error || `The display saved the file${savedAs ? ` as "${savedAs}"` : ''}, but the website has not recorded it yet. Check Recent transfers in a moment.`;
+  const msg = transfer?.error || `The display saved the file${savedAs ? ` as "${savedAs}"` : ''}, but the website has not recorded it yet. Check the Media Library in a moment.`;
   emit({ phase: transfer?.state === 'failed' ? 'failed' : 'confirming', transfer, error: msg });
   return { ok: false, phase: transfer?.state || 'failed', transfer, error: msg, transferId };
 }

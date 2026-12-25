@@ -3,14 +3,14 @@
 // =============================================
 import React from 'react';
 import { useLocation } from 'react-router-dom';
-import { User, Menu } from 'lucide-react';
+import { User } from 'lucide-react';
 
 const PAGE_TITLES = {
   '/': { title: 'Dashboard', subtitle: 'Overview of all digital signage devices' },
   '/dashboard': { title: 'Dashboard', subtitle: 'Your displays at a glance' },
-  '/devices': { title: 'Devices', subtitle: 'Manage and monitor your Raspberry Pi signage devices' },
-  '/media': { title: 'Media Library', subtitle: 'Browse and manage files on Raspberry Pi storage' },
-  '/upload': { title: 'Upload Media', subtitle: 'Deploy images and videos directly to signage displays' },
+  '/devices': { title: 'Devices', subtitle: 'Manage and monitor your signage displays' },
+  '/media': { title: 'Media Library' },
+  '/upload': { title: 'Upload Media' },
   '/settings': { title: 'Settings', subtitle: 'System preferences and network configuration' },
   '/account': { title: 'Account', subtitle: 'Password, sessions, recovery key and preferences' },
 };
@@ -19,7 +19,6 @@ export default function TopBar({
   username,
   onlineCount = 0,
   totalCount = 0,
-  onMobileMenuToggle,
 }) {
   const location = useLocation();
   const pageInfo = PAGE_TITLES[location.pathname] || {
@@ -32,19 +31,11 @@ export default function TopBar({
 
   return (
     <header className="topbar">
-      {/* Left: Hamburger button (phone/tablet) + Page Title */}
+      {/* Left: Page Title */}
       <div className="topbar-left">
-        <button
-          onClick={onMobileMenuToggle}
-          className="btn btn-ghost btn-icon mobile-menu-btn"
-          aria-label="Toggle navigation menu"
-        >
-          <Menu size={20} />
-        </button>
-
         <div className="topbar-title-wrap">
           <div className="topbar-title">{pageInfo.title}</div>
-          <div className="topbar-subtitle">{pageInfo.subtitle}</div>
+          {pageInfo.subtitle && <div className="topbar-subtitle">{pageInfo.subtitle}</div>}
         </div>
       </div>
 

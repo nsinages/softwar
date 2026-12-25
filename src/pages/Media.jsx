@@ -461,7 +461,6 @@ export default function Media() {
         <div className="page-header-row">
           <div>
             <h1>Media Library</h1>
-            <p>Browse and manage images and video files stored on Raspberry Pi devices</p>
           </div>
           <button
             className="btn btn-primary"
@@ -499,7 +498,7 @@ export default function Media() {
               value={selectedDeviceId}
               onChange={e => setSelectedDeviceId(e.target.value)}
             >
-              <option value="">— Select a Raspberry Pi ({devices.length} available) —</option>
+              <option value="">— Select a display ({devices.length} available) —</option>
               {devices.map(d => (
                 <option key={d.id} value={d.id}>
                   {deviceName(d)} · {d.ip}
@@ -522,7 +521,7 @@ export default function Media() {
 
               {piStatus?.ok && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                  <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Files on Pi</span>
+                  <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Files on display</span>
                   <strong style={{ fontSize: 'var(--text-sm)', color: 'var(--text-primary)' }}>
                     {error ? piStatus.data?.media_count ?? 0 : mediaList.length}
                   </strong>
@@ -554,7 +553,7 @@ export default function Media() {
             className="btn btn-secondary"
             onClick={fetchAll}
             disabled={loading}
-            title="Refresh media files from this Pi"
+            title="Refresh media files from this display"
           >
             {loading ? (
               <Loader2 size={14} className="spinner" style={{ border: 'none', animation: 'spin 0.8s linear infinite' }} />
@@ -573,7 +572,7 @@ export default function Media() {
             <Film size={26} />
           </div>
           <h3>Select a Device</h3>
-          <p>Choose a Raspberry Pi display from the dropdown menu above to inspect and manage its stored media files.</p>
+          <p>Choose a display from the dropdown menu above to inspect and manage its stored media files.</p>
         </div>
       ) : loading ? (
         <div className="empty-state">
@@ -604,7 +603,7 @@ export default function Media() {
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', flexWrap: 'wrap' }}>
-              <div className="search-box" style={{ width: 240 }}>
+              <div className="search-box" style={{ width: 240, maxWidth: '100%' }}>
                 <Search size={14} className="search-icon" />
                 <input
                   className="form-input"
@@ -698,7 +697,7 @@ export default function Media() {
               <div className="empty-state-icon">
                 <Film size={26} />
               </div>
-              <h3>{searchQ || filterType !== 'all' ? 'No Matching Media Files' : 'No Media Files on Pi'}</h3>
+              <h3>{searchQ || filterType !== 'all' ? 'No Matching Media Files' : 'No Media Files on This Display'}</h3>
               <p>
                 {searchQ || filterType !== 'all'
                   ? 'Try clearing the search query or changing the filter type.'
@@ -793,7 +792,7 @@ export default function Media() {
                 {deleteTargets.slice(0, 5).join(', ')}{deleteTargets.length > 5 ? ` and ${deleteTargets.length - 5} more` : ''}
               </span>
             )}
-            This will permanently remove {deleteTargets.length > 1 ? 'these files' : 'the file'} from the Raspberry Pi storage.
+            This will permanently remove {deleteTargets.length > 1 ? 'these files' : 'the file'} from the display storage.
           </span>
         }
         confirmLabel={deleteTargets.length > 1 ? `Delete ${deleteTargets.length} Files` : 'Delete File'}

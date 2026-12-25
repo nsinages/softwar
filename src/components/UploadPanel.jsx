@@ -40,7 +40,7 @@ export default function UploadPanel({ files = [], onFilesChange, disabled = fals
       if (next.length >= MAX_FILES) { skipped += 1; continue; }
       const sizeMB = file.size / (1024 * 1024);
       if (sizeMB > warnSizeMB) {
-        msgs.push(`"${file.name}" is large (${sizeMB.toFixed(0)} MB). Upload to the Pi might take longer.`);
+        msgs.push(`"${file.name}" is large (${sizeMB.toFixed(0)} MB). Upload to the display might take longer.`);
       }
       next.push(file);
     }
@@ -211,12 +211,15 @@ export default function UploadPanel({ files = [], onFilesChange, disabled = fals
         <div className="dropzone-icon">
           <UploadCloud size={24} />
         </div>
+        <div className="dropzone-text">
         <p style={{ fontWeight: 'var(--weight-semibold)', color: 'var(--text-primary)', fontSize: 'var(--text-sm)' }}>
-          Click to browse or drag &amp; drop media here
+          <span className="hide-phone">Click to browse or drag &amp; drop media here</span>
+          <span className="show-phone">Tap to choose photos or videos</span>
         </p>
         <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
-          <strong>Select up to {MAX_FILES} photos or videos at once</strong>, any size · JPG, PNG, GIF, WEBP, MP4, M4V, WEBM, MOV
+          <strong>Up to {MAX_FILES} at once</strong>, any size<span className="hide-phone"> · JPG, PNG, GIF, WEBP, MP4, M4V, WEBM, MOV</span>
         </p>
+        </div>
       </div>
       {input}
       {errorBox}
@@ -282,7 +285,7 @@ function YouTubeLinkBox({ onAdd, disabled }) {
           <Plus size={14} /> Add video
         </button>
       </div>
-      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', lineHeight: 1.45 }}>
+      <div className="hide-phone" style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', lineHeight: 1.45 }}>
         The link is sent to the display only (not saved on our servers). The display downloads the full
         video once over its internet connection, then plays it in the playlist like any other video.
       </div>

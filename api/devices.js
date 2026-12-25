@@ -42,7 +42,7 @@ const MAX_DEVICES_PER_CUSTOMER = 200;
 /** Customer-entered IP address: IPv4 or IPv6, no ranges/masks. */
 function cleanIp(raw) {
   const ip = String(raw ?? '').trim();
-  if (!ip) throw httpError(400, 'Enter the Raspberry Pi IP address, for example 192.168.1.120.', 'bad-ip');
+  if (!ip) throw httpError(400, 'Enter the display IP address, for example 192.168.1.120.', 'bad-ip');
   if (ip.length > 45 || !net.isIP(ip)) throw httpError(400, `"${ip.slice(0, 45)}" is not a valid IP address. Example: 192.168.1.120`, 'bad-ip');
   return ip;
 }
@@ -136,11 +136,11 @@ async function claimByNonce(t, req, user, body) {
     throw httpError(410, 'This search result has expired. Click "Find IP" again.', 'nonce-expired');
   }
   if (grant.net_key !== networkKey(clientIp(req))) {
-    throw httpError(403, 'Your network changed since the search. Connect to the same Wi-Fi as the Pi and click "Find IP" again.', 'network-changed');
+    throw httpError(403, 'Your network changed since the search. Connect to the same Wi-Fi as the display and click "Find IP" again.', 'network-changed');
   }
   const [d] = await t`select last_seen_at from nsignage.devices where id = ${grant.device_id}`;
   if (!d || Date.now() - d.last_seen_at.getTime() > NEARBY_WINDOW_MS) {
-    throw httpError(409, 'The Raspberry Pi went offline. Check its power and Wi-Fi, then click "Find IP" again.', 'pi-offline');
+    throw httpError(409, 'The display went offline. Check its power and Wi-Fi, then click "Find IP" again.', 'pi-offline');
   }
   const device = await linkDevice(t, user, grant.device_id, {
     name: cleanText(body.name, 64), location: cleanText(body.location, 80), via: 'network',
@@ -164,7 +164,7 @@ async function claimByCode(t, user, body) {
  */
 async function saveDevice(t, user, body) {
   const name = cleanText(body.name, 64);
-  if (!name) throw httpError(400, 'Enter a name for the Raspberry Pi, for example "Shop Display 01".', 'bad-name');
+  if (!name) throw httpError(400, 'Enter a name for the display, for example "Shop Display 01".', 'bad-name');
   const ip = cleanIp(body.ip);
   const hostname = cleanText(body.hostname, 253);
   if (hostname && !HOSTNAME_RX.test(hostname)) throw httpError(400, 'The hostname may only contain letters, numbers, "-" and ".".', 'bad-hostname');
@@ -241,7 +241,7 @@ async function linkLegacy(t, req, user, body) {
   // 1. This browser really added the Pi under the old system
   const [legacy] = await t`select name, location from nsignage.legacy_browser_devices
                            where browser_id = ${browserId} and device_id = ${deviceId}`;
-  if (!legacy) throw httpError(404, 'This Raspberry Pi was not added in this browser.', 'not-legacy-owner');
+  if (!legacy) throw httpError(404, 'This display was not added in this browser.', 'not-legacy-owner');
   // 2. A second, current proof of control: pairing code, or being on the Pi's network now
   let via;
   if (body.code) {
@@ -309,7 +309,7 @@ async function remove(t, user, deviceId) {
                       set owner_id = null, added_at = null, added_via = null, nickname = null, location = null, secret_hash = null,
                           display_orientation = 'landscape', image_durations = '{}'::jsonb
                       where id = ${deviceId} and owner_id = ${user.id} returning id`;
-  if (!r) throw httpError(404, 'This Raspberry Pi is not registered to your account.', 'not-owner');
+  if (!r) throw httpError(404, 'This display is not registered to your account.', 'not-owner');
   await t`insert into nsignage.security_events (event, user_id, device_id) values ('device-removed', ${user.id}, ${deviceId})`;
   console.log('[N-SIGNAGE CLOUD] device removed', JSON.stringify({ user: user.id, deviceId }));
   return { ok: true };

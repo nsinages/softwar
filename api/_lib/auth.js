@@ -204,7 +204,7 @@ export async function requireOwnedDevice(t, user, deviceId, { allowSaved = false
     throw httpError(400, 'Invalid device id');
   }
   const [r] = await t`select * from nsignage.devices where id = ${deviceId} and owner_id = ${user.id}`;
-  if (!r) throw httpError(404, 'This Raspberry Pi is not registered to your account.', 'not-owner');
+  if (!r) throw httpError(404, 'This display is not registered to your account.', 'not-owner');
   return deviceFromRow(r);
 }
 
@@ -226,9 +226,9 @@ export async function linkDevice(t, user, deviceId, { name, location, via }) {
     returning *`;
   if (!r) {
     const [cur] = await t`select owner_id from nsignage.devices where id = ${deviceId}`;
-    if (!cur) throw httpError(404, 'Raspberry Pi not found in the cloud');
-    if (cur.owner_id === user.id) throw httpError(409, 'This Raspberry Pi is already in your account.', 'duplicate');
-    throw httpError(409, 'This Raspberry Pi is registered to another account. The owner must remove it first.', 'owned-by-other');
+    if (!cur) throw httpError(404, 'Display not found in the cloud');
+    if (cur.owner_id === user.id) throw httpError(409, 'This display is already in your account.', 'duplicate');
+    throw httpError(409, 'This display is registered to another account. The owner must remove it first.', 'owned-by-other');
   }
   await t`insert into nsignage.security_events (event, user_id, device_id, detail)
           values ('device-linked', ${user.id}, ${deviceId}, ${t.json({ via })})`;
