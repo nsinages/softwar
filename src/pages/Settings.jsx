@@ -175,7 +175,7 @@ export default function Settings({ user, onLogout }) {
           <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1)' }}>
             {[
               ['Platform', 'N-Signage Digital Signage System'],
-              ['Version', '3.4.1 '],
+              ['Version', '3.4.2 '],
               ['Architecture', 'Decentralized Edge Nodes + Central Management Console'],
               ['Communication Protocol', cloud ? 'Direct to the display, end-to-end encrypted (no cloud copy). Media is stored only on the display.' : 'Direct REST API over LAN / Wi-Fi'],
               ['Device Storage', cloud ? 'Customer account (cloud) + display storage' : 'Client-side LocalStorage + display storage'],
