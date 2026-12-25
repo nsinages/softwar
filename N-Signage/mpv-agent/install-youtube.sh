@@ -9,7 +9,7 @@
 #
 # What it does:
 #   1. copies youtube.py to app/ and player/, player.py to player/, lan_upload.py and the cloud
-#      agent (2.1-ns5) to app/ (each replaced file is kept once as <file>.pre-youtube.bak)
+#      agent (2.1-ns6) to app/ (each replaced file is kept once as <file>.pre-youtube.bak)
 #   2. app.py: accepts ".yt" files and lets youtube.py check them before they are saved
 #   3. installs a current yt-dlp into the API's venv (the Debian package is too old for YouTube)
 #      and a weekly timer that keeps it current (YouTube changes often; old yt-dlp stops working)
