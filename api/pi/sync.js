@@ -32,7 +32,7 @@
 // Same `Authorization: Bearer <device secret>`; these actions never register a new device.
 import {
   sha256, safeEqual, clientIp, networkKey, send, handleError, httpError, readJsonBody, bearerSecret, keyHash,
-  DEVICE_ID_RX, cleanReport, cleanResults, canReplaceSecret, cleanImageDurations, IDLE_POLL_SECONDS, UNCLAIMED_POLL_SECONDS, BUSY_POLL_SECONDS,
+  DEVICE_ID_RX, cleanReport, cleanResults, canReplaceSecret, cleanImageDurations, IDLE_POLL_SECONDS, UNCLAIMED_POLL_SECONDS, BUSY_POLL_SECONDS, ARMED_POLL_SECONDS,
 } from '../_lib/cloud.js';
 import { withContext, setContext, ms, rateLimit, asDevice } from '../_lib/db.js';
 import {
@@ -202,7 +202,7 @@ export default async function handler(req, res) {
       ok: true,
       serverTime: Date.now(),
       commands,
-      pollSeconds: commands.length ? BUSY_POLL_SECONDS : registered ? IDLE_POLL_SECONDS : UNCLAIMED_POLL_SECONDS,
+      pollSeconds: commands.length ? BUSY_POLL_SECONDS : rtc?.armed ? ARMED_POLL_SECONDS : registered ? IDLE_POLL_SECONDS : UNCLAIMED_POLL_SECONDS,
       registered,
       display: { orientation, imageDurations },
       ...(rtc && { rtc }),

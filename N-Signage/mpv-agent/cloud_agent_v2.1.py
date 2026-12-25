@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""N-Signage cloud agent v2.1 (2.1-ns5), adapted for the existing MPV-based Pi installation.
+"""N-Signage cloud agent v2.1 (2.1-ns6), adapted for the existing MPV-based Pi installation.
 
 2.1-ns2 adds (additive only): the per-display orientation chosen on the website is saved to
 data/display.json for the player, and storage reports include the filesystem's own usedBytes.
@@ -13,6 +13,8 @@ the sync is exactly as before.
 2.1-ns5 adds: YouTube links. The website sends a link as a small ".yt" file; it is listed in the
 media report (so the Media page shows it and can delete it) like any media file. The player
 (youtube.py) downloads and plays the video. The link itself never goes to the cloud.
+2.1-ns6 adds: when media files disappear (deleted straight on the Pi: /lan-delete), the next sync
+runs within seconds, so the website's file list follows. Otherwise the rhythm is unchanged.
 """
 import hashlib, http.client, json, logging, os, pwd, re, secrets, shutil, socket, ssl, threading, time, urllib.parse, urllib.request
 from pathlib import Path
@@ -30,7 +32,7 @@ ORIENTATIONS = ('landscape', 'portrait')
 DURATIONS = DATA / 'durations.json'
 DURATION_MIN, DURATION_MAX, MAX_DURATIONS = 1, 3600, 1000
 CLOUD_URL = os.environ.get('NSIGNAGE_CLOUD_URL', 'https://software.nsinages.in').rstrip('/')
-AGENT_VERSION = '2.1-ns5'
+AGENT_VERSION = '2.1-ns6'
 CAPABILITIES = ['sha256', 'range-resume', 'progress', 'storage', 'orientation', 'image-durations', 'youtube']
 # REV5 WebRTC upload service: loopback health / wake endpoint (never another host)
 RTC_LOCAL = os.environ.get('NSIGNAGE_RTC_LOCAL', 'http://127.0.0.1:5081').rstrip('/')
@@ -325,7 +327,7 @@ class TransferError(Exception):
 
 class Agent:
     def __init__(self):
-        self.id=device_id(); self.secret=secret(); self.results=[]; self.running=set(); self.finished=set(); self.progress={}; self.lock=threading.Lock(); self.sync_count=0
+        self.id=device_id(); self.secret=secret(); self.results=[]; self.running=set(); self.finished=set(); self.progress={}; self.lock=threading.Lock(); self.sync_count=0; self.reported=set()
         self.cleanup_parts(); self.last_cleanup=time.monotonic()
 
     def cleanup_parts(self):
@@ -361,11 +363,13 @@ class Agent:
 
     def sync(self):
         with self.lock: results=list(self.results); progress=[{'transferId':k,'receivedBytes':v} for k,v in self.progress.items()]
-        payload={'deviceId':self.id,'username':linux_username(),'hostname':socket.gethostname(),'localIp':local_ip(),'port':5000,'media':media_list(),'agentVersion':AGENT_VERSION,'results':results,'protocol':2,'capabilities':CAPABILITIES,'storage':storage_report(),'display':{'orientation':read_orientation()},'progress':progress}
+        media=media_list()
+        payload={'deviceId':self.id,'username':linux_username(),'hostname':socket.gethostname(),'localIp':local_ip(),'port':5000,'media':media,'agentVersion':AGENT_VERSION,'results':results,'protocol':2,'capabilities':CAPABILITIES,'storage':storage_report(),'display':{'orientation':read_orientation()},'progress':progress}
         rtc=rtc_report()
         if rtc is not None: payload['rtc']=rtc
         status,data=post_json(CLOUD_URL+'/api/pi/sync',payload,self.secret)
         if status!=200: raise RuntimeError(f'Cloud sync failed (HTTP {status}): {data.get("error","unknown error")}')
+        self.reported={m['name'] for m in media}
         with self.lock:
             sent={r['id'] for r in results}; self.results=[r for r in self.results if r['id'] not in sent]
         wanted=(data.get('display') or {}).get('orientation') if isinstance(data.get('display'),dict) else None
@@ -388,16 +392,31 @@ class Agent:
             threading.Thread(target=self.run_command,args=(cmd,),daemon=True).start()
         return int(data.get('pollSeconds') or POLL)
 
+    def wait(self,seconds):
+        """Sleep until the next sync; end early when a file the website still lists was deleted."""
+        end=time.monotonic()+seconds; seen=None
+        while (left:=end-time.monotonic())>0:
+            time.sleep(min(1,left))
+            try:
+                stamp=MEDIA.stat().st_mtime_ns
+                if stamp==seen: continue
+                seen=stamp
+                if self.reported-set(os.listdir(MEDIA)): return
+            except OSError: pass
+
     def loop(self):
         log.info('N-Signage cloud agent %s started for existing device identity',AGENT_VERSION)
         backoff=POLL
         while True:
+            ok=True
             try: wait=self.sync(); backoff=POLL
             except Exception as e:
-                log.warning('%s; retrying',e); wait=backoff; backoff=min(backoff*2,MAX_BACKOFF)
+                log.warning('%s; retrying',e); ok=False; wait=backoff; backoff=min(backoff*2,MAX_BACKOFF)
             if time.monotonic()-self.last_cleanup >= 3600:
                 self.cleanup_parts(); self.last_cleanup=time.monotonic()
-            time.sleep(max(1,min(wait,MAX_BACKOFF)))
+            wait=max(1,min(wait,MAX_BACKOFF))
+            if ok: self.wait(wait)
+            else: time.sleep(wait)   # website unreachable: keep the backoff
 
 if __name__=='__main__':
     if os.environ.get('NSIGNAGE_CLOUD','1').strip()=='0': raise SystemExit(0)

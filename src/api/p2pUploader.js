@@ -396,6 +396,17 @@ export function createP2PUploader(deps = {}) {
     return withConn(device, signal, (conn) => conn.ch.freeze(request));
   }
 
+  /**
+   * Delete files (≤ 50) over the connection. An aborted signal stops it as long as the request was
+   * not sent, so a connection that opens too late never deletes behind the caller's back.
+   */
+  async function deleteP2P(device, names, { signal } = {}) {
+    return withConn(device, signal, (conn) => {
+      if (signal?.aborted) throw abortError();
+      return conn.ch.deleteFiles(names);
+    });
+  }
+
   /** Run `fn(conn)` on the display's connection (opened if needed), keeping it busy meanwhile. */
   async function withConn(device, signal, fn) {
     if (!p2pAvailableWith(d, device)) throw new P2PError(p2pUnavailableReasonWith(d, device));
@@ -428,7 +439,7 @@ export function createP2PUploader(deps = {}) {
     pool.clear();
   }
 
-  return { sendFileP2P, getThumbP2P, getMediaP2P, freezeP2P, remoteFeatures, thumbsSupported, closeAll, openConnections: () => pool.size };
+  return { sendFileP2P, getThumbP2P, getMediaP2P, freezeP2P, deleteP2P, remoteFeatures, thumbsSupported, closeAll, openConnections: () => pool.size };
 }
 
 /** Can this display receive remote uploads right now (website flag on + display's WebRTC service ready)? */

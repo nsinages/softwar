@@ -461,6 +461,28 @@ export async function freezeDirect(device, { set = false, file = null } = {}) {
   }
 }
 
+/**
+ * Delete files straight from the display on the same Wi-Fi (lan_upload.py /lan-delete), all in one
+ * request. ok:false = not possible this way (other network, no permission, older display software).
+ * @returns {Promise<{ok:boolean, deleted?:string[], failed?:Array<{name:string, error:string}>}>}
+ */
+export async function deleteDirect(device, names, { signal } = {}) {
+  try {
+    const res = await fetch(`${bridgeOrigin(device)}/lan-delete`, {
+      method: 'POST', headers: { 'Content-Type': 'text/plain' }, // a "simple" request: no CORS preflight
+      body: JSON.stringify({ deviceId: device.piDeviceId, files: names }),
+      targetAddressSpace: 'local', credentials: 'omit', cache: 'no-store', signal,
+    });
+    directOk.set(device.piDeviceId, true);
+    const data = await res.json().catch(() => null);
+    // another Pi may sit at this IP now: it refuses (409), and its answer never counts
+    if (!res.ok || data?.deviceId !== device.piDeviceId || !Array.isArray(data.deleted)) return { ok: false };
+    return { ok: true, deleted: data.deleted, failed: Array.isArray(data.failed) ? data.failed : [] };
+  } catch {
+    return { ok: false };
+  }
+}
+
 /** Same as freezeDirect, through the helper window (opened with openBridgeWindow() in the click handler). */
 export function freezeViaBridge(win, device, { set = false, file = null } = {}) {
   const origin = bridgeOrigin(device);

@@ -7,7 +7,6 @@ import {
   Image as ImageIcon,
   FileText,
   Play,
-  Trash2,
   Eye,
   Loader2,
   Clock,
@@ -159,8 +158,8 @@ function DurationField({ seconds, onSave, pendingUpdate }) {
   );
 }
 
-export default function MediaCard({ media, device, isCurrent, onDelete, onPreview, lanPreview, duration, onDurationChange,
-  frozen = false, freezeBusy = false, onFreeze }) {
+export default function MediaCard({ media, device, isCurrent, onPreview, lanPreview, duration, onDurationChange,
+  frozen = false, freezeBusy = false, onFreeze, deleting = false, selected = false, onSelect }) {
   const mediaType = getMediaType(media.filename || media.name);
   const filename = media.filename || media.name || 'unknown';
   const isYouTube = mediaType === 'youtube';
@@ -170,6 +169,7 @@ export default function MediaCard({ media, device, isCurrent, onDelete, onPrevie
   const cloudImage = mediaType === 'image' && isCloudDevice(device) && !lanPreview && !p2pAvailable(device);
   const thumb = useCloudThumbnail(device, media, cloudImage);
   const previewUrl = lanUrl || (mediaType === 'image' ? lanPreview : null) || (cloudImage ? thumb.url : null);
+  // onSelect: the page is in select mode, a click ticks the card instead of opening it
   const pictureUrl = mediaType === 'image' ? previewUrl : lanPreview;
 
   return (
@@ -180,8 +180,10 @@ export default function MediaCard({ media, device, isCurrent, onDelete, onPrevie
         overflow: 'hidden',
         display: 'flex',
         flexDirection: 'column',
-        borderColor: frozen ? 'var(--info)' : isCurrent ? 'rgba(16, 185, 129, 0.45)' : 'var(--border)',
-        boxShadow: frozen ? '0 0 0 1px var(--info)' : isCurrent ? '0 0 0 1px rgba(16, 185, 129, 0.35)' : 'var(--shadow-xs)',
+        opacity: deleting ? 0.5 : 1,
+        pointerEvents: deleting ? 'none' : undefined,
+        borderColor: selected ? 'var(--accent)' : frozen ? 'var(--info)' : isCurrent ? 'rgba(16, 185, 129, 0.45)' : 'var(--border)',
+        boxShadow: selected ? '0 0 0 2px var(--accent)' : frozen ? '0 0 0 1px var(--info)' : isCurrent ? '0 0 0 1px rgba(16, 185, 129, 0.35)' : 'var(--shadow-xs)',
       }}
     >
       {/* Thumbnail Area */}
@@ -196,8 +198,11 @@ export default function MediaCard({ media, device, isCurrent, onDelete, onPrevie
           overflow: 'hidden',
           cursor: 'pointer',
         }}
-        onClick={() => !isYouTube && onPreview && onPreview(media, previewUrl)}
-        title={isYouTube
+        onClick={() => {
+          if (onSelect) onSelect(media);
+          else if (!isYouTube) onPreview?.(media, previewUrl);
+        }}
+        title={onSelect ? 'Click to select' : isYouTube
           ? 'YouTube video. The display downloads the full video once, then plays it in the playlist.'
           : cloudImage && thumb.state === 'error' ? thumb.error : 'Click to preview'}
       >
@@ -269,6 +274,23 @@ export default function MediaCard({ media, device, isCurrent, onDelete, onPrevie
               <Play size={18} fill="#ffffff" />
             </div>
           </div>
+        )}
+
+        {deleting && (
+          <div style={{ position: 'absolute', inset: 0, zIndex: 2, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, background: 'rgba(15, 23, 42, 0.6)', color: '#ffffff', fontSize: 'var(--text-sm)' }}>
+            <Loader2 size={16} style={{ animation: 'spin 0.8s linear infinite' }} /> Deleting…
+          </div>
+        )}
+
+        {onSelect && (
+          <input
+            type="checkbox"
+            checked={selected}
+            onChange={() => onSelect(media)}
+            onClick={e => e.stopPropagation()}
+            aria-label={`Select ${filename}`}
+            style={{ position: 'absolute', bottom: 8, left: 8, zIndex: 1, width: 22, height: 22, accentColor: 'var(--accent)', cursor: 'pointer' }}
+          />
         )}
 
         {/* Frozen Badge: the display shows only this image */}
@@ -366,7 +388,7 @@ export default function MediaCard({ media, device, isCurrent, onDelete, onPrevie
             )}
           </div>
 
-          <div style={{ display: 'flex', gap: '2px' }}>
+          {!onSelect && <div style={{ display: 'flex', gap: '2px' }}>
             {FREEZABLE.test(filename) && onFreeze && (
               <button
                 className="btn btn-ghost btn-icon btn-sm"
@@ -394,16 +416,7 @@ export default function MediaCard({ media, device, isCurrent, onDelete, onPrevie
                 <Eye size={14} />
               </button>
             )}
-            <button
-              className="btn btn-ghost btn-icon btn-sm"
-              onClick={() => onDelete && onDelete(media)}
-              title="Delete file"
-              aria-label="Delete file"
-              style={{ color: 'var(--danger)' }}
-            >
-              <Trash2 size={14} />
-            </button>
-          </div>
+          </div>}
         </div>
 
         {mediaType === 'image' && onDurationChange && (

@@ -37,6 +37,9 @@ export const getMediaP2P = (device, name, opts) => uploader.getMediaP2P(device, 
 /** Freeze over the remote connection: { set, file } → { ok, file } | { ok:false, error }. */
 export const freezeP2P = (device, request, opts) => uploader.freezeP2P(device, request, opts);
 
+/** Delete files over the remote connection → { ok, deleted, failed } (see p2pUploader.deleteP2P). */
+export const deleteP2P = (device, names, opts) => uploader.deleteP2P(device, names, opts);
+
 /** What this display can do over a remote connection: { thumbs, media } (opens one if needed). */
 export const remoteFeaturesP2P = (device, opts) => uploader.remoteFeatures(device, opts);
 

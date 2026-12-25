@@ -54,3 +54,12 @@ test('player: YouTube links are checked, downloaded once and played in place (Py
   assert.equal(r.status, 0, `${r.stderr}\n${r.stdout}`.slice(-6000));
   assert.match(r.stderr, /OK/);
 });
+
+// Freeze (/lan-freeze + player) and fast delete (/lan-delete + the agent's early sync)
+for (const file of ['test_freeze.py', 'test_delete.py']) {
+  test(`Pi: ${file} (Python)`, { timeout: 60_000, skip: !python && 'Python not installed' }, () => {
+    const r = spawnSync(python, [path.resolve('tests/helpers', file)], { encoding: 'utf8', env: { ...process.env, PYTHONUNBUFFERED: '1' } });
+    assert.equal(r.status, 0, `${r.stderr}\n${r.stdout}`.slice(-6000));
+    assert.match(r.stderr, /OK/);
+  });
+}

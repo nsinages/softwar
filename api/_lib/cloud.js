@@ -24,9 +24,11 @@ import crypto from 'node:crypto';
 //   owned, idle Pi    → IDLE_POLL_SECONDS (default 60 s: ~60 requests/hour per Pi)
 //   unclaimed Pi      → UNCLAIMED_POLL_SECONDS (15 s, so Find IP / pairing feel instant while adding it)
 //   commands pending  → BUSY_POLL_SECONDS
+//   owner on the Media / Upload page (Pi armed, ≤ 5 min) → ARMED_POLL_SECONDS, so queued deletes are quick
 export const IDLE_POLL_SECONDS = Math.min(300, Math.max(5, Number(process.env.NSIGNAGE_IDLE_POLL_SECONDS) || 60));
 export const UNCLAIMED_POLL_SECONDS = Math.min(IDLE_POLL_SECONDS, 15);
 export const BUSY_POLL_SECONDS = 2;
+export const ARMED_POLL_SECONDS = Math.min(IDLE_POLL_SECONDS, 10);
 // Seen within this → online: three missed idle syncs, never below the old 60 s
 export const ONLINE_WINDOW_MS = Math.max(60_000, IDLE_POLL_SECONDS * 3 * 1000);
 export const NEARBY_WINDOW_MS = 2 * 60_000;      // Find Pi: Pi synced from this network within 2 min (unclaimed Pis sync every 15 s)

@@ -169,7 +169,7 @@ export default function Settings({ user }) {
           <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1)' }}>
             {[
               ['Platform', 'N-Signage Digital Signage System'],
-              ['Version', '3.3.7 (Upload from any network)'],
+              ['Version', '3.3.8 (Upload from any network)'],
               ['Architecture', 'Decentralized Edge Nodes + Central Management Console'],
               ['Communication Protocol', cloud ? 'Direct to the display, end-to-end encrypted (no cloud copy). Media is stored only on the Raspberry Pi.' : 'Direct REST API over LAN / Wi-Fi'],
               ['Device Storage', cloud ? 'Customer account (cloud) + Raspberry Pi FS' : 'Client-side LocalStorage + Raspberry Pi FS'],
@@ -196,33 +196,33 @@ export default function Settings({ user }) {
 
         {/* Reset Database Section (LAN mode only: in cloud mode devices are kept in the cloud) */}
         {!cloud && (
-        <div className="card" style={{ borderColor: 'rgba(239, 68, 68, 0.25)' }}>
-          <div className="card-header">
-            <div className="card-title" style={{ color: 'var(--danger)' }}>
-              <AlertTriangle size={18} />
-              <span>Remove All Devices</span>
+          <div className="card" style={{ borderColor: 'rgba(239, 68, 68, 0.25)' }}>
+            <div className="card-header">
+              <div className="card-title" style={{ color: 'var(--danger)' }}>
+                <AlertTriangle size={18} />
+                <span>Remove All Devices</span>
+              </div>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
+              <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+                Remove every registered device from this dashboard (stored in this browser). The Raspberry Pis and their media files are not affected.
+              </p>
+              <div>
+                <button
+                  type="button"
+                  className="btn btn-danger btn-sm"
+                  onClick={handleResetData}
+                >
+                  <Trash2 size={13} /> Remove All Devices
+                </button>
+              </div>
+              {resetSaved && (
+                <span className="badge badge-success" style={{ alignSelf: 'flex-start' }}>
+                  <Check size={12} /> All devices removed. Reloading…
+                </span>
+              )}
             </div>
           </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
-            <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-              Remove every registered device from this dashboard (stored in this browser). The Raspberry Pis and their media files are not affected.
-            </p>
-            <div>
-              <button
-                type="button"
-                className="btn btn-danger btn-sm"
-                onClick={handleResetData}
-              >
-                <Trash2 size={13} /> Remove All Devices
-              </button>
-            </div>
-            {resetSaved && (
-              <span className="badge badge-success" style={{ alignSelf: 'flex-start' }}>
-                <Check size={12} /> All devices removed. Reloading…
-              </span>
-            )}
-          </div>
-        </div>
         )}
 
         {/* Save Settings Action Bar */}

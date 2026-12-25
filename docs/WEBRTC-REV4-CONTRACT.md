@@ -476,6 +476,15 @@ The Pi's HELLO carries `"media": true, "freeze": true`; a browser sends these on
   with its own device id, so the same checks apply and the choice stays in `data/freeze.json`
   (never the website).
 
+### 6.6d Delete media files over the connection (service 1.0.6)
+
+The Pi's HELLO carries `"delete": true`; a browser sends this only then.
+
+- `{t:"delete", id, files:[1-50 names]}` → `{t:"delete", id, ok:true, deleted:[names], failed:[{name, error}]}`
+  or `{t:"delete", id, ok:false, error}`. The Pi calls its own `lan_upload.py` `/lan-delete` on loopback
+  with its own device id (one bad name refuses the whole request; a missing file counts as deleted).
+  On `ok:false`, or without an answer, the website uses its cloud delete queue instead.
+
 ### 6.7 Reason codes
 
 - **Fatal, connection level** (send `error {fatal:true}`, then close): `bad-frame`,
