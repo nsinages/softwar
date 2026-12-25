@@ -59,8 +59,8 @@ export default function Settings({ user, onLogout }) {
       {/* Page Header */}
       <div className="page-header">
         <div>
-          <h1>Settings</h1>
-          <p>Configure network parameters, polling intervals, and application preferences</p>
+          <h1>{cloud ? 'Account' : 'Settings'}</h1>
+          {!cloud && <p>Configure network parameters, polling intervals, and application preferences</p>}
         </div>
       </div>
 
@@ -72,71 +72,74 @@ export default function Settings({ user, onLogout }) {
           </button>
         )}
 
-        {/* Network Settings */}
-        <div className="card">
-          <div className="card-header">
-            <div className="card-title">
-              <Globe size={18} style={{ color: 'var(--accent)' }} />
-              <span>Network Configuration</span>
-            </div>
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
-            <div className="form-group">
-              <label className="form-label">Status Poll Interval (seconds)</label>
-              <input
-                type="number"
-                className="form-input"
-                value={settings.pollInterval}
-                min={SETTINGS_LIMITS.pollInterval.min}
-                max={SETTINGS_LIMITS.pollInterval.max}
-                onChange={e => handleChange('pollInterval', e.target.value)}
-              />
-              <span className="form-hint">
-                How often the dashboard checks each display's online status, 5–300 s (Recommended: 30s). Applies after reload.
-              </span>
+        {/* Network and upload preferences: local-network dashboard only (the hosted website uses the defaults, or values saved earlier in this browser) */}
+        {!cloud && (
+          <>
+            <div className="card">
+              <div className="card-header">
+                <div className="card-title">
+                  <Globe size={18} style={{ color: 'var(--accent)' }} />
+                  <span>Network Configuration</span>
+                </div>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
+                <div className="form-group">
+                  <label className="form-label">Status Poll Interval (seconds)</label>
+                  <input
+                    type="number"
+                    className="form-input"
+                    value={settings.pollInterval}
+                    min={SETTINGS_LIMITS.pollInterval.min}
+                    max={SETTINGS_LIMITS.pollInterval.max}
+                    onChange={e => handleChange('pollInterval', e.target.value)}
+                  />
+                  <span className="form-hint">
+                    How often the dashboard checks each display's online status, 5–300 s (Recommended: 30s). Applies after reload.
+                  </span>
+                </div>
+
+                <div className="form-group">
+                  <label className="form-label">Display API Port</label>
+                  <input
+                    type="number"
+                    className="form-input"
+                    style={{ fontFamily: 'var(--font-mono)' }}
+                    value={settings.apiPort}
+                    min={SETTINGS_LIMITS.apiPort.min}
+                    max={SETTINGS_LIMITS.apiPort.max}
+                    onChange={e => handleChange('apiPort', e.target.value)}
+                  />
+                  <span className="form-hint">
+                    Default REST API service port running on digital signage units (Default: 5000)
+                  </span>
+                </div>
+              </div>
             </div>
 
-            <div className="form-group">
-              <label className="form-label">Display API Port</label>
-              <input
-                type="number"
-                className="form-input"
-                style={{ fontFamily: 'var(--font-mono)' }}
-                value={settings.apiPort}
-                min={SETTINGS_LIMITS.apiPort.min}
-                max={SETTINGS_LIMITS.apiPort.max}
-                onChange={e => handleChange('apiPort', e.target.value)}
-              />
-              <span className="form-hint">
-                Default REST API service port running on digital signage units (Default: 5000)
-              </span>
+            <div className="card">
+              <div className="card-header">
+                <div className="card-title">
+                  <UploadCloud size={18} style={{ color: 'var(--accent)' }} />
+                  <span>Upload Preferences</span>
+                </div>
+              </div>
+              <div className="form-group">
+                <label className="form-label">Large File Warning Threshold (MB)</label>
+                <input
+                  type="number"
+                  className="form-input"
+                  value={settings.uploadSizeWarning}
+                  min={SETTINGS_LIMITS.uploadSizeWarning.min}
+                  max={SETTINGS_LIMITS.uploadSizeWarning.max}
+                  onChange={e => handleChange('uploadSizeWarning', e.target.value)}
+                />
+                <span className="form-hint">
+                  Warn user prior to transferring files exceeding this size limit
+                </span>
+              </div>
             </div>
-          </div>
-        </div>
-
-        {/* Upload Preferences */}
-        <div className="card">
-          <div className="card-header">
-            <div className="card-title">
-              <UploadCloud size={18} style={{ color: 'var(--accent)' }} />
-              <span>Upload Preferences</span>
-            </div>
-          </div>
-          <div className="form-group">
-            <label className="form-label">Large File Warning Threshold (MB)</label>
-            <input
-              type="number"
-              className="form-input"
-              value={settings.uploadSizeWarning}
-              min={SETTINGS_LIMITS.uploadSizeWarning.min}
-              max={SETTINGS_LIMITS.uploadSizeWarning.max}
-              onChange={e => handleChange('uploadSizeWarning', e.target.value)}
-            />
-            <span className="form-hint">
-              Warn user prior to transferring files exceeding this size limit
-            </span>
-          </div>
-        </div>
+          </>
+        )}
 
         {/* Security */}
         <div className="card">
@@ -164,7 +167,7 @@ export default function Settings({ user, onLogout }) {
           </div>
         </div>
 
-        {/* System & Architecture Info */}
+        {/* System Info */}
         <div className="card">
           <div className="card-header">
             <div className="card-title">
@@ -176,9 +179,6 @@ export default function Settings({ user, onLogout }) {
             {[
               ['Platform', 'N-Signage Digital Signage System'],
               ['Version', '3.4.2 '],
-              ['Architecture', 'Decentralized Edge Nodes + Central Management Console'],
-              ['Communication Protocol', cloud ? 'Direct to the display, end-to-end encrypted (no cloud copy). Media is stored only on the display.' : 'Direct REST API over LAN / Wi-Fi'],
-              ['Device Storage', cloud ? 'Customer account (cloud) + display storage' : 'Client-side LocalStorage + display storage'],
             ].map(([label, value]) => (
               <div
                 key={label}
