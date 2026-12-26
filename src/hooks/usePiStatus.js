@@ -2,15 +2,15 @@
 // N Signage V2 — usePiStatus Hook
 // Checks all Pi devices on an interval. One shared poller for the whole app,
 // however many components use the hook (the shell and the Dashboard used to
-// poll twice). Cloud displays: each refresh reloads the device list (the Pis'
-// authenticated heartbeats decide online/offline, see utils/deviceStatus.js) and
-// checks the same Wi-Fi from this browser (api/localHealth.js, kept separately as
-// `lan`). Paused while the tab is hidden.
+// poll twice). Cloud displays: this browser asks each display directly
+// (api/localHealth.js, result in localStorage); the website is only asked for the
+// device list (IP addresses, remote-upload readiness), at most every 2 minutes.
+// Paused while the tab is hidden.
 // =============================================
 
 import { useState, useEffect } from 'react';
 import { checkAllDevices } from '../api/piApi';
-import { isCloudMode, syncCloudDevices } from '../api/cloudApi';
+import { isCloudMode, syncCloudDevices, deviceListDue } from '../api/cloudApi';
 import { cloudStatusEntry } from '../utils/deviceStatus';
 import { readHealthCache, entryFromCache } from '../api/localHealth';
 import { getDevices, getSettings, DEVICES_CHANGED_EVENT } from '../data/store';
@@ -33,7 +33,6 @@ function cachedMap() {
   const map = {};
   getDevices().forEach((d) => {
     const e = d.piDeviceId ? entryFromCache(cache[d.piDeviceId]) : null;
-    // cloud displays: the heartbeat from the device list decides online; the cached direct check is `lan`
     if (d.cloud) map[d.id] = cloudStatusEntry(d, { lan: e });
     else if (e) map[d.id] = e;
   });
@@ -49,11 +48,9 @@ async function refresh() {
   notify();
   shared.inFlight = (async () => {
     try {
-      // Cloud: one request refreshes every display's heartbeat (online status, storage, IP,
-      // orientation, remote-upload readiness); then this browser checks the same Wi-Fi.
-      if (isCloudMode()) await syncCloudDevices();
+      if (isCloudMode() && deviceListDue()) await syncCloudDevices();
       const devices = getDevices();
-      const results = await checkAllDevices(devices, { fresh: false });
+      const results = await checkAllDevices(devices);
       const checkedAt = new Date();
       const enriched = {};
       Object.entries(results).forEach(([id, result]) => {

@@ -1,11 +1,10 @@
 // =============================================
 // N Signage — display health checked by THIS browser, stored in localStorage
 //
-// Same-Wi-Fi reachability ONLY: the browser asks the Pi itself,
+// The ONLY source of display health: the browser asks the Pi itself,
 // http://<pi-ip>:<port>/api/status (the Pi answers with Access-Control-Allow-Origin: *),
-// and keeps the result in localStorage under the logged-in account. Whether a cloud display
-// is ONLINE comes from its authenticated heartbeat to the website (utils/deviceStatus.js):
-// a failed check here only means "not reachable on this Wi-Fi", never "offline".
+// and keeps the result in localStorage under the logged-in account. The database is not used.
+// A failed check means "not reachable from here", never "switched off" (utils/deviceStatus.js).
 //
 // The check only reaches displays on the same Wi-Fi/network as this computer.
 // From the https website, Chrome/Edge allow it through Local Network Access

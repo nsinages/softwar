@@ -5,7 +5,7 @@
 import React from 'react';
 
 /**
- * @param {'online'|'offline'|'checking'|'unknown'} status
+ * @param {'online'|'offline'|'unreachable'|'checking'|'unknown'} status
  * @param {boolean} [showLabel]
  * @param {string} [className]
  */
@@ -20,6 +20,12 @@ export default function StatusBadge({ status = 'unknown', showLabel = true, clas
       dot: 'dot dot-offline',
       cls: 'badge badge-danger',
       label: 'Offline',
+    },
+    // the display did not answer this browser: it may be off, or this browser may be on another network
+    unreachable: {
+      dot: 'dot dot-away',
+      cls: 'badge badge-neutral',
+      label: 'Not reachable from here',
     },
     checking: {
       dot: 'dot dot-checking',
