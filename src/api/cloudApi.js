@@ -9,6 +9,7 @@
 import axios from 'axios';
 import { replaceDevices } from '../data/store';
 import { LOGGED_OUT_EVENT } from './authApi';
+import { checkInFrom } from '../utils/deviceStatus';
 
 // Mode detection lives in ./mode.js (also used by the device store); re-exported here.
 export { connectionMode, isCloudMode } from './mode';
@@ -89,6 +90,8 @@ function toStoreDevice(d) {
     port: d.port || 5000,
     // The display and this browser use the same internet connection (same Wi-Fi, most likely)
     sameNetwork: d.sameNetwork === true,
+    // Last check-in with the website: only decides when this browser cannot reach the display itself
+    checkIn: d.registration === 'saved' ? null : checkInFrom(d),
     agentVersion: d.agentVersion || null,
     capabilities: d.capabilities || [],
     storage: d.storage || null,
@@ -110,12 +113,18 @@ let p2pConfig = { enabled: false, iceServers: [] };
 /** Remote upload (WebRTC) settings from the last device list: { enabled, iceServers } (STUN only). */
 export const getP2PConfig = () => p2pConfig;
 
-// The list brings each display's IP, account details and remote-upload readiness. Health is never read
-// from it (api/localHealth.js), so it is reloaded rarely to keep website and database requests low.
+// The list brings each display's IP, account details, remote-upload readiness and last check-in.
+// Reloaded rarely to keep website and database requests low; same-Wi-Fi health needs no request.
 export const DEVICE_LIST_MS = 120_000;
 let listRequestedAt = 0;
+let listLoading = null;
 /** Is it time to load the device list again? (counted from the last attempt, also a failed one) */
 export const deviceListDue = (now = Date.now()) => now - listRequestedAt >= DEVICE_LIST_MS;
+/** Reload the device list if it is due; joins a reload already on its way. */
+export function refreshDeviceListIfDue() {
+  if (!listLoading && deviceListDue()) listLoading = syncCloudDevices().finally(() => { listLoading = null; });
+  return listLoading;
+}
 
 /** Load this account's Pis from the cloud into the local device cache. */
 export async function syncCloudDevices() {

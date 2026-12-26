@@ -16,8 +16,9 @@ import {
   Trash2,
 } from 'lucide-react';
 import { getDevices } from '../data/store';
+import { usePiStatus } from '../hooks/usePiStatus';
 import { getPiMedia, getPiStatus, deleteMediaFiles } from '../api/piApi';
-import { deviceState } from '../utils/deviceStatus';
+import { deviceState, newerStatus } from '../utils/deviceStatus';
 import MediaCard from '../components/MediaCard';
 import { previewBridgeEligible, openBridgeWindow, closeBridgeWindow, loadPreviewsViaBridge, loadFileViaBridge, cachedLanPreview,
   loadPreviewsDirect, loadPreviewsRemote, fetchFromDisplay, directWorks, freezeDirect, freezeViaBridge } from '../api/lanBridge';
@@ -68,6 +69,7 @@ export default function Media() {
 
   const [mediaList, setMediaList] = useState([]);
   const [piStatus, setPiStatus] = useState(null);
+  const { statusMap } = usePiStatus();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   // Deleting: the names waiting for confirmation, the ones being deleted now, and the result line
@@ -453,7 +455,7 @@ export default function Media() {
   useEffect(() => () => dropPreviewBlob(), []);
 
   const currentMedia = piStatus?.data?.current_media;
-  const piStatusStr = piStatus && selectedDevice ? deviceState(selectedDevice, { [selectedDevice.id]: piStatus }) : 'unknown';
+  const piStatusStr = piStatus && selectedDevice ? deviceState(selectedDevice, { [selectedDevice.id]: newerStatus(piStatus, statusMap[selectedDevice.id]) }) : 'unknown';
 
   return (
     <div>

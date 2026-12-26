@@ -1,6 +1,6 @@
 // =============================================
 // N Signage — Customer dashboard: the account's displays (hosted website)
-// Status is this browser's own check of each display (api/localHealth.js), never the database.
+// Status: this browser's own check of each display, else its last check-in (utils/deviceStatus.js).
 // =============================================
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -51,7 +51,7 @@ export default function CloudDashboardDevices({ devices, statusMap }) {
               {devices.map((d) => {
                 const st = statusMap[d.id];
                 const saved = d.registration === 'saved';
-                const lastSeen = st?.lastSeen ?? null; // the last time it answered this browser
+                const lastSeen = st?.lastSeen ?? null;
                 const status = deviceState(d, statusMap);
                 return (
                   <tr key={d.id}>
