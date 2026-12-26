@@ -23,21 +23,8 @@ dist-ssr
 *.sln
 *.sw?
 
-# Database migration snapshots (contain password / device-secret hashes) and local env files
-.migration/
+# Local env files (secrets)
 .env
 .env.*
 !.env.example
 
-# local cloud-mode build (npm run dev:cloud)
-.cloud-dist/
-
-# Python cache
-__pycache__/
-*.py[cod]
-*$py.class
-
-
-# REV5 rtc-service local build outputs
-N-Signage/rtc-service/*.exe
-N-Signage/rtc-service/rtc-service
