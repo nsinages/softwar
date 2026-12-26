@@ -20,7 +20,6 @@
     ]
   },
   "ignorePatterns": [
-    "dist/**",
-    "N-Signage/**"
+    "dist/**"
   ]
 }

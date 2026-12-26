@@ -14,7 +14,7 @@
 //   npm run admin -- unlink-device <deviceId>    remove a Pi from its account
 //
 // Password recovery without email: verify the customer OFFLINE first (see
-// docs/SUPABASE-SETUP.md §Staff recovery), then run reset-recovery and give
+// README.md, "Customer lost both password and recovery key"), then run reset-recovery and give
 // them the new key in person or by phone. Staff never see or set passwords.
 // Every action is recorded in nsignage.security_events.
 // =============================================
