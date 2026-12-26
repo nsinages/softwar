@@ -7,6 +7,7 @@
 // See ./p2pUploader.js for the flow and docs/WEBRTC-REV4-CONTRACT.md for the protocol.
 // =============================================
 import { getP2PConfig } from './cloudApi';
+import { LOGGED_OUT_EVENT } from './authApi';
 import { fileChecksum, checkUploadReadiness } from './transferApi';
 import { findLanRoute } from './lanUpload';
 import { bridgeEligible } from './lanBridge';
@@ -48,6 +49,7 @@ export const thumbsSupportedP2P = (device, opts) => uploader.thumbsSupported(dev
 
 /** Close every remote connection (end of a deployment, page left). */
 export const closeAllP2P = () => uploader.closeAll();
+try { window.addEventListener(LOGGED_OUT_EVENT, closeAllP2P); } catch { /* non-browser */ }
 
 /**
  * How files can reach this cloud display from this browser right now (Upload page, Devices → Test):

@@ -12,12 +12,22 @@
 
 import http from 'node:http';
 import { discoveryRequestHandler } from './piDiscovery.js';
+import { isLanHost } from '../server/lanHost.js';
 
 const PORT = Number(process.env.DISCOVERY_PORT) || 5055;
 const PREFIX = '/discovery-api';
 
 const server = http.createServer((req, res) => {
-  res.setHeader('Access-Control-Allow-Origin', '*');
+  // Only a dashboard on the local network may read the answers, not any website the visitor has open
+  const origin = String(req.headers.origin || '');
+  const fromLan = /^https?:\/\//.test(origin) && isLanHost(origin.replace(/^https?:\/\//, ''));
+  res.setHeader('Vary', 'Origin');
+  if (fromLan) res.setHeader('Access-Control-Allow-Origin', origin);
+  if ((origin && !fromLan) || (req.headers.host && !isLanHost(req.headers.host))) {
+    res.statusCode = 403;
+    res.end();
+    return;
+  }
   res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
   if (req.method === 'OPTIONS') {

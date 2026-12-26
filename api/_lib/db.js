@@ -81,7 +81,8 @@ export function mapDbError(err) {
   const code = err?.code || '';
   if (code === '42501') return dbError(403, 'Not allowed.', 'forbidden');              // RLS / privilege / guard trigger
   if (code === '23505') return dbError(409, 'This record already exists.', 'conflict');
-  if (code === '23514' || code === '22P02' || code === '23502' || code === '22001') {
+  if (code === '23514' || code === '22P02' || code === '23502' || code === '22001'
+      || code === '22021' || code === '22P05' || code === '22003') {
     // message names the constraint/column only (row values are in err.detail, which is not logged)
     console.warn('[N-SIGNAGE DB] rejected data', code, err?.message?.slice(0, 200));
     return dbError(400, 'Invalid data.', 'invalid');

@@ -23,16 +23,15 @@
 // Every ownership change is ONE database transaction; claims are single
 // UPDATE … WHERE owner_id IS NULL statements, so a Pi can never get two owners.
 import {
-  send, handleError, httpError, readJsonBody, requireSameOrigin, clientIp, networkKey, publicView, sha256, keyHash,
+  send, handleError, httpError, readJsonBody, requireSameOrigin, clientIp, clientKey, networkKey, publicView, sha256, keyHash,
   NEARBY_WINDOW_MS, ONLINE_WINDOW_MS, DEVICE_ID_RX, networkClaimEnabled, deviceFromRow, ORIENTATIONS,
   validImageDurationName, validImageDurationSeconds, MAX_IMAGE_DURATIONS, IMAGE_DURATION_MIN, IMAGE_DURATION_MAX,
 } from './_lib/cloud.js';
 import crypto from 'node:crypto';
 import net from 'node:net';
-import { withCustomer, requireUser, linkDevice, legacyBrowserId, requireOwnedDevice } from './_lib/auth.js';
+import { withCustomer, requireUser, linkDevice, releaseDevice, legacyBrowserId, requireOwnedDevice } from './_lib/auth.js';
 import { setContext, rateLimit } from './_lib/db.js';
 import { redeemPairCode } from './_lib/pairing.js';
-import { cancelDeviceTransfers } from './_lib/transfers.js';
 import { p2pEnabled, rtcSchemaReady, p2pStatus, rtcRowsFor, iceServers, SUPPORTED_PROTOCOLS } from './_lib/rtc.js';
 
 const NONCE_RX = /^[A-Za-z0-9_-]{20,100}$/;
@@ -299,17 +298,7 @@ async function remove(t, user, deviceId) {
     await t`insert into nsignage.security_events (event, user_id, device_id) values ('device-removed', ${user.id}, ${deviceId})`;
     return { ok: true };
   }
-  await cancelDeviceTransfers(t, deviceId, 'Device removed from the account');
-  await t`update nsignage.device_commands set state = 'withdrawn' where device_id = ${deviceId} and state = 'queued'`;
-  await t`delete from nsignage.pairing_codes where device_id = ${deviceId}`;
-  await t`delete from nsignage.legacy_browser_devices where device_id = ${deviceId}`;
-  await t`delete from nsignage.device_receivers where device_id = ${deviceId}`; // a new owner pins the receiver key afresh
-  // Unclaim, and let the Pi register a fresh secret (SD card re-flash). Files on the Pi are NOT deleted.
-  const [r] = await t`update nsignage.devices
-                      set owner_id = null, added_at = null, added_via = null, nickname = null, location = null, secret_hash = null,
-                          display_orientation = 'landscape', image_durations = '{}'::jsonb
-                      where id = ${deviceId} and owner_id = ${user.id} returning id`;
-  if (!r) throw httpError(404, 'This display is not registered to your account.', 'not-owner');
+  if (!(await releaseDevice(t, deviceId, user.id))) throw httpError(404, 'This display is not registered to your account.', 'not-owner');
   await t`insert into nsignage.security_events (event, user_id, device_id) values ('device-removed', ${user.id}, ${deviceId})`;
   console.log('[N-SIGNAGE CLOUD] device removed', JSON.stringify({ user: user.id, deviceId }));
   return { ok: true };
@@ -328,7 +317,7 @@ export default async function handler(req, res) {
     if (claiming) {
       const { user } = await requireUser(req);
       const usesCode = action === 'pair' || Boolean(body.code);
-      if (usesCode) await rateLimit('pair-ip', keyHash(clientIp(req)), 20, 600);
+      if (usesCode) await rateLimit('pair-ip', clientKey(req), 20, 600);
       const [bucket, limit] = usesCode ? ['pair-user', 10]
         : action === 'link-legacy' ? ['link-legacy', 30]
           : action === 'save' ? ['save-device', 30] : ['claim', 20];

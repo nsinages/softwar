@@ -14,7 +14,7 @@
 // The recovery key replaces email-based password reset. It is shown once; only
 // its hash is stored. Staff can issue a new one with scripts/nsignage-admin.mjs.
 import {
-  send, handleError, httpError, readJsonBody, requireSameOrigin, clientIp, safeEqual, keyHash,
+  send, handleError, httpError, readJsonBody, requireSameOrigin, clientKey, safeEqual, keyHash,
 } from './_lib/cloud.js';
 import {
   createSession, destroySession, currentUser, withCustomer, revokeSessions, getUserByUsername, userView, userFromRow,
@@ -23,7 +23,7 @@ import {
   hashPassword, verifyPassword, needsRehash, validatePassword, validateUsername, normalizeUsername,
   newRecoveryKey, hashRecoveryKey, PASSWORD_MAX,
 } from './_lib/password.js';
-import { asSystem, rateLimit } from './_lib/db.js';
+import { asSystem, asAnonymous, rateLimit } from './_lib/db.js';
 
 /** Self-registration: 'open' (default) or 'closed' (accounts created by staff: npm run admin -- create-customer). */
 export const registrationMode = () => (String(process.env.NSIGNAGE_REGISTRATION || 'open').toLowerCase() === 'closed' ? 'closed' : 'open');
@@ -35,25 +35,37 @@ function cleanText(v, max) {
   return typeof v === 'string' ? v.replace(/\p{Cc}/gu, '').trim().slice(0, max) : '';
 }
 
-// Failed-login counter: its own committed transaction (a failed login's
-// rollback must never undo the count).
-async function checkLockout(username) {
-  const [r] = await asSystem((t) => t`
-    select hits from nsignage.rate_limits
-    where bucket = 'login-fail' and key_hash = ${keyHash(username)} and window_start > now() - make_interval(secs => ${FAIL_WINDOW_S})`);
-  if (r && r.hits >= FAIL_LIMIT) {
-    const err = httpError(429, 'Too many failed attempts for this account. Please wait 15 minutes and try again.', 'locked');
-    err.retryAfter = FAIL_WINDOW_S;
-    throw err;
-  }
+/** Counter of one account's attempts from one network the account has signed in from before. */
+const homeKey = (username, req) => keyHash(`${username}|${clientKey(req)}`);
+
+/**
+ * Count this attempt BEFORE the password is checked (own committed transaction), so guesses sent
+ * at the same moment cannot all slip under the limit; a successful login clears the count.
+ *
+ * Once an account is locked, networks it signed in from in the last 90 days still get their own,
+ * equally strict count: a stranger who only knows the username cannot keep the owner out.
+ */
+async function countAttempt(username, req) {
+  const hit = (key) => asAnonymous(async (t) => (await t`
+    select nsignage.rate_limit_hit('login-fail', ${key}, ${FAIL_LIMIT}, ${FAIL_WINDOW_S}) as ok`)[0].ok);
+  if (await hit(keyHash(username))) return;
+  const [known] = await asSystem((t) => t`
+    select 1 from nsignage.security_events e join nsignage.users u on u.id = e.user_id
+    where u.username = ${username} and e.event in ('login', 'account-created', 'password-recovered')
+      and e.ip_hash = ${clientKey(req)} limit 1`);
+  if (known && await hit(homeKey(username, req))) return;
+  const err = httpError(429, 'Too many failed attempts for this account. Please wait 15 minutes and try again.', 'locked');
+  err.retryAfter = FAIL_WINDOW_S;
+  throw err;
 }
 
-async function recordFailure(username, req, known) {
-  await asSystem(async (t) => {
-    await t`select nsignage.rate_limit_hit('login-fail', ${keyHash(username)}, ${FAIL_LIMIT}, ${FAIL_WINDOW_S})`;
-    await t`insert into nsignage.security_events (event, ip_hash, detail)
-            values ('login-failed', ${keyHash(clientIp(req))}, ${t.json({ known })})`;
-  });
+/** Forget the failed attempts (after a successful login or recovery; 'system' context). */
+const clearAttempts = (t, username, req) => t`
+  delete from nsignage.rate_limits where bucket = 'login-fail' and key_hash in (${keyHash(username)}, ${homeKey(username, req)})`;
+
+async function recordFailure(req, known) {
+  await asSystem((t) => t`insert into nsignage.security_events (event, ip_hash, detail)
+                          values ('login-failed', ${clientKey(req)}, ${t.json({ known })})`);
 }
 
 function newRecovery() {
@@ -65,7 +77,7 @@ async function register(req, res) {
   if (registrationMode() === 'closed') {
     throw httpError(403, 'New accounts are created by N-Signage support. Please contact us to get your login.', 'registration-closed');
   }
-  await rateLimit('register', keyHash(clientIp(req)), 5, 3600);
+  await rateLimit('register', clientKey(req), 5, 3600);
   const body = readJsonBody(req);
   const username = normalizeUsername(body.username);
   validateUsername(username);
@@ -82,7 +94,7 @@ async function register(req, res) {
       returning *`;
     if (!r) throw httpError(409, 'This username is already taken. Please choose another.', 'username-taken');
     await createSession(t, req, res, r.id);
-    await t`insert into nsignage.security_events (event, user_id, ip_hash) values ('account-created', ${r.id}, ${keyHash(clientIp(req))})`;
+    await t`insert into nsignage.security_events (event, user_id, ip_hash) values ('account-created', ${r.id}, ${clientKey(req)})`;
     return userFromRow(r);
   });
   console.log('[N-SIGNAGE AUTH] account created', JSON.stringify({ user: user.id, username }));
@@ -96,20 +108,25 @@ async function login(req, res) {
   if (!username || username.length > 64 || typeof password !== 'string' || !password || password.length > PASSWORD_MAX) {
     throw httpError(400, 'Enter your username and password.');
   }
-  await rateLimit('login-ip', keyHash(clientIp(req)), 30, 600);
-  await checkLockout(username);
+  await rateLimit('login-ip', clientKey(req), 30, 600);
+  await countAttempt(username, req);
 
   const user = await asSystem((t) => getUserByUsername(t, username));
   const ok = await verifyPassword(password, user?.passwordHash); // same work for unknown users
   if (!user || !ok || user.disabled) {
     // same message for unknown user, wrong password and disabled account (no account enumeration)
-    await recordFailure(username, req, Boolean(user));
+    await recordFailure(req, Boolean(user));
     console.warn('[N-SIGNAGE AUTH] login failed', JSON.stringify({ known: Boolean(user) }));
     throw httpError(401, 'Incorrect username or password.', 'bad-credentials');
   }
   const newHash = needsRehash(user.passwordHash) ? await hashPassword(password) : null;
   await asSystem(async (t) => {
-    await t`delete from nsignage.rate_limits where bucket = 'login-fail' and key_hash = ${keyHash(username)}`;
+    await clearAttempts(t, username, req);
+    // one row per account and network and day is enough to recognise the owner's networks (countAttempt)
+    await t`insert into nsignage.security_events (event, user_id, ip_hash)
+            select 'login', ${user.id}, ${clientKey(req)}
+            where not exists (select 1 from nsignage.security_events
+                              where event = 'login' and user_id = ${user.id} and ip_hash = ${clientKey(req)} and at > now() - interval '1 day')`;
     if (newHash) await t`update nsignage.users set password_hash = ${newHash} where id = ${user.id}`;
     await createSession(t, req, res, user.id, { remember: body.remember !== false });
   });
@@ -147,14 +164,16 @@ async function currentUserOr401(req) {
 async function recover(req, res) {
   const body = readJsonBody(req);
   const username = normalizeUsername(body.username);
-  await rateLimit('recover-ip', keyHash(clientIp(req)), 10, 3600);
+  await rateLimit('recover-ip', clientKey(req), 10, 3600);
   if (!username || username.length > 64) throw httpError(400, 'Enter your username.');
-  await rateLimit('recover-user', keyHash(username), 5, 3600);
   const user = await asSystem((t) => getUserByUsername(t, username));
   const keyHashed = hashRecoveryKey(body.recoveryKey);
   // Same response for unknown username and wrong key
   if (!user || !user.recoveryHash || user.disabled || !safeEqual(user.recoveryHash, keyHashed)) {
-    await asSystem((t) => t`insert into nsignage.security_events (event, ip_hash) values ('recovery-failed', ${keyHash(clientIp(req))})`);
+    // Only wrong keys count towards the account's limit, so nobody can use it up to block the owner
+    // (a key has 100 random bits: it cannot be guessed)
+    await rateLimit('recover-user', keyHash(username), 5, 3600);
+    await asSystem((t) => t`insert into nsignage.security_events (event, ip_hash) values ('recovery-failed', ${clientKey(req)})`);
     throw httpError(400, 'The username or recovery key is not correct.', 'bad-recovery');
   }
   validatePassword(body.newPassword, username);
@@ -169,9 +188,9 @@ async function recover(req, res) {
       returning *`;
     if (!r) throw httpError(400, 'The username or recovery key is not correct.', 'bad-recovery');
     const revoked = await revokeSessions(t, user.id);
-    await t`delete from nsignage.rate_limits where bucket = 'login-fail' and key_hash = ${keyHash(username)}`;
+    await clearAttempts(t, username, req);
     await createSession(t, req, res, user.id);
-    await t`insert into nsignage.security_events (event, user_id, detail) values ('password-recovered', ${user.id}, ${t.json({ revoked })})`;
+    await t`insert into nsignage.security_events (event, user_id, ip_hash, detail) values ('password-recovered', ${user.id}, ${clientKey(req)}, ${t.json({ revoked })})`;
     return userFromRow(r);
   });
   console.log('[N-SIGNAGE AUTH] password reset with recovery key', JSON.stringify({ user: user.id }));

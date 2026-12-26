@@ -17,6 +17,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { piProxyHandler } from './piProxy.js';
 import { discoveryRequestHandler } from '../discovery/piDiscovery.js';
+import { isLanHost } from './lanHost.js';
 
 const PORT = Number(process.env.PORT) || 8080;
 const HOST = process.env.HOST || '0.0.0.0';
@@ -104,7 +105,7 @@ function serveStatic(req, res) {
     res.end();
     return;
   }
-  fs.createReadStream(target).pipe(res);
+  fs.createReadStream(target).on('error', () => res.destroy()).pipe(res);
 }
 
 if (!fs.existsSync(INDEX)) {
@@ -113,6 +114,11 @@ if (!fs.existsSync(INDEX)) {
 }
 
 const server = http.createServer((req, res) => {
+  if (req.headers.host && !isLanHost(req.headers.host)) {
+    res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('This address is not allowed. Open the dashboard by its IP address, or set NSIGNAGE_ALLOWED_HOSTS.');
+    return;
+  }
   const url = req.url || '/';
   if (url.startsWith('/pi-proxy/')) return proxy(req, res);
   if (url.startsWith('/discovery-api/')) return discovery(req, res);

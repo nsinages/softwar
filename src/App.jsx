@@ -28,6 +28,7 @@ import { usePiStatus } from './hooks/usePiStatus';
 import { isCloudMode } from './api/cloudApi';
 import { AuthProvider, useAuth } from './auth/AuthContext';
 import { isOnline } from './utils/deviceStatus';
+import { safeNext } from './utils/safeNext';
 
 export default function App() {
   // Light theme only
@@ -120,7 +121,7 @@ function CloudRoutes() {
   if (location.pathname === '/') return <Navigate to="/dashboard" replace />;
   if (AUTH_PATHS.includes(location.pathname)) {
     const next = new URLSearchParams(location.search).get('next');
-    return <Navigate to={next && next.startsWith('/') && !next.startsWith('//') ? next : '/dashboard'} replace />;
+    return <Navigate to={safeNext(next)} replace />;
   }
   return <CustomerShell />;
 }
