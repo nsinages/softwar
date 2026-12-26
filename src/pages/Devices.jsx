@@ -21,7 +21,7 @@ import { getPiStatus } from '../api/piApi';
 import { isCloudMode, isCloudDevice, cloudRename, cloudRemove, syncCloudDevices, deviceListDue } from '../api/cloudApi';
 import { checkUploadRoute } from '../api/p2pUpload';
 import { usePiStatus } from '../hooks/usePiStatus';
-import { deviceState, statusCounts } from '../utils/deviceStatus';
+import { deviceState, statusCounts, newerStatus } from '../utils/deviceStatus';
 import CloudAddDevice from '../components/CloudAddDevice';
 import LegacyDevicesPanel from '../components/LegacyDevicesPanel';
 import StatusBadge from '../components/StatusBadge';
@@ -58,7 +58,9 @@ export default function Devices() {
   const [testResults, setTestResults] = useState({});
   // One status rule for every page: the shared poller (this browser's own check), plus Test results
   const { statusMap } = usePiStatus();
-  const statusView = useMemo(() => ({ ...statusMap, ...testResults }), [statusMap, testResults]);
+  const statusView = useMemo(() => Object.fromEntries(
+    [...new Set([...Object.keys(statusMap), ...Object.keys(testResults)])].map(id => [id, newerStatus(testResults[id], statusMap[id])])
+  ), [statusMap, testResults]);
   const counts = statusCounts(devices, statusView);
   const [testingId, setTestingId] = useState(null);
   const [searchQ, setSearchQ] = useState('');
@@ -463,7 +465,7 @@ export default function Devices() {
             }}
           >
             <span className="dot dot-offline" style={{ width: 6, height: 6 }} />
-            <span style={{ color: 'var(--text-muted)' }}>{cloud ? 'Not reachable:' : 'Offline:'}</span>
+            <span style={{ color: 'var(--text-muted)' }}>Offline:</span>
             <strong style={{ color: 'var(--danger)' }}>
               {counts.offline}
             </strong>
@@ -555,9 +557,9 @@ export default function Devices() {
                     <td data-label="IP address">
                       <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                         <span className="ip-chip">{device.ip}</span>
-                        {testResult?.latency && (
-                          <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
-                            {testResult.latency}ms
+                        {testResult?.latency && testResult.lan?.ok !== false && (
+                          <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                            {testResult.latency} ms
                           </span>
                         )}
                       </div>
@@ -565,9 +567,9 @@ export default function Devices() {
 
                     <td data-label="Status">
                       <StatusBadge status={status} />
-                      {testResult && status === 'unreachable' && (
+                      {testResult?.lan?.ok === false && status === 'online' && (
                         <div style={{ fontSize: '11px', marginTop: 3, color: 'var(--text-muted)' }}>
-                          The display is off, or this phone or computer cannot reach it on this Wi-Fi
+                          Connected through the internet
                         </div>
                       )}
                       {testResult?.upload && (

@@ -4,13 +4,13 @@
 // however many components use the hook (the shell and the Dashboard used to
 // poll twice). Cloud displays: this browser asks each display directly
 // (api/localHealth.js, result in localStorage); the website is only asked for the
-// device list (IP addresses, remote-upload readiness), at most every 2 minutes.
+// device list (IP addresses, last check-ins, remote-upload readiness), at most every 2 minutes.
 // Paused while the tab is hidden.
 // =============================================
 
 import { useState, useEffect } from 'react';
 import { checkAllDevices } from '../api/piApi';
-import { isCloudMode, syncCloudDevices, deviceListDue } from '../api/cloudApi';
+import { isCloudMode, refreshDeviceListIfDue } from '../api/cloudApi';
 import { cloudStatusEntry } from '../utils/deviceStatus';
 import { readHealthCache, entryFromCache } from '../api/localHealth';
 import { getDevices, getSettings, DEVICES_CHANGED_EVENT } from '../data/store';
@@ -48,7 +48,7 @@ async function refresh() {
   notify();
   shared.inFlight = (async () => {
     try {
-      if (isCloudMode() && deviceListDue()) await syncCloudDevices();
+      if (isCloudMode()) await refreshDeviceListIfDue();
       const devices = getDevices();
       const results = await checkAllDevices(devices);
       const checkedAt = new Date();

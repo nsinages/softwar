@@ -880,6 +880,8 @@ tbody tr:hover {
 /* --- IP Chip --- */
 .ip-chip {
   display: inline-flex;
+  white-space: nowrap;
+  overflow-wrap: normal;
   align-items: center;
   gap: 4px;
   padding: 2px 7px;

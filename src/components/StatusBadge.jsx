@@ -21,7 +21,7 @@ export default function StatusBadge({ status = 'unknown', showLabel = true, clas
       cls: 'badge badge-danger',
       label: 'Offline',
     },
-    // the display did not answer this browser: it may be off, or this browser may be on another network
+    // the display did not answer this browser: and the website could not be asked
     unreachable: {
       dot: 'dot dot-away',
       cls: 'badge badge-neutral',

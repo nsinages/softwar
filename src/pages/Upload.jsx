@@ -17,8 +17,9 @@ import {
   X,
 } from 'lucide-react';
 import { getDevices } from '../data/store';
+import { usePiStatus } from '../hooks/usePiStatus';
 import { getPiStatus, uploadMedia } from '../api/piApi';
-import { deviceState } from '../utils/deviceStatus';
+import { deviceState, newerStatus } from '../utils/deviceStatus';
 import { isCloudDevice, isCloudMode, getP2PConfig } from '../api/cloudApi';
 import { sendFileDirect, retryTransferWithFile, precheckFile } from '../api/transferApi';
 import { findLanRoute, uploadLan } from '../api/lanUpload';
@@ -57,6 +58,7 @@ export default function Upload() {
   const [selectedFiles, setSelectedFiles] = useState([]);
 
   const [piStatuses, setPiStatuses] = useState({});
+  const { statusMap } = usePiStatus();
   const [checkingStatuses, setCheckingStatuses] = useState(false);
 
   const [uploadStates, setUploadStates] = useState({});
@@ -620,7 +622,7 @@ export default function Upload() {
                       const isSelected = selectedDevices.includes(c.id);
                       const status = statusObj.checking
                         ? 'checking'
-                        : deviceState(c, { [c.id]: statusObj.ok === undefined ? undefined : statusObj });
+                        : deviceState(c, { [c.id]: newerStatus(statusObj.ok === undefined ? null : statusObj, statusMap[c.id]) });
 
                       return (
                         <label

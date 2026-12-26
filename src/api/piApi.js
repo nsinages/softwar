@@ -4,9 +4,9 @@
 // =============================================
 
 import axios from 'axios';
-import { getSettings } from '../data/store';
+import { getSettings, getDevices } from '../data/store';
 import {
-  isCloudDevice, cloudMedia, cloudQueueDelete,
+  isCloudDevice, cloudMedia, cloudQueueDelete, refreshDeviceListIfDue,
 } from './cloudApi';
 import { checkLocalHealth } from './localHealth';
 import { cloudStatusEntry } from '../utils/deviceStatus';
@@ -109,9 +109,12 @@ function normalizeError(error, context = 'Operation') {
  */
 export async function getPiStatus(device) {
   // Account displays: this browser asks the display itself at its IP; the result is kept in
-  // localStorage. No website or database request.
+  // localStorage. Without an answer its last check-in decides, from the device list (reloaded at
+  // most every 2 minutes, never for one display).
   if (isCloudDevice(device)) {
-    return cloudStatusEntry(device, { lan: await checkLocalHealth(device).catch(() => null) });
+    const lan = await checkLocalHealth(device).catch(() => null);
+    if (!lan?.ok) await refreshDeviceListIfDue();
+    return cloudStatusEntry(getDevices().find((d) => d.id === device.id) || device, { lan });
   }
   const start = Date.now();
   try {
