@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { getDevices } from '../data/store';
 import { getPiStatus, uploadMedia } from '../api/piApi';
+import { deviceState } from '../utils/deviceStatus';
 import { isCloudDevice, isCloudMode, getP2PConfig } from '../api/cloudApi';
 import { sendFileDirect, retryTransferWithFile, precheckFile } from '../api/transferApi';
 import { findLanRoute, uploadLan } from '../api/lanUpload';
@@ -100,8 +101,8 @@ export default function Upload() {
     setPiStatuses(loadingStates);
 
     // Cloud displays: also how files can reach them from this browser. Same Wi-Fi first; otherwise
-    // WebRTC from any network (REV5 display software). Online status itself is the Pi's cloud
-    // heartbeat (getPiStatus), never this check.
+    // WebRTC from any network (REV5 display software). A display that is not reachable from here
+    // can still take remote uploads.
     const uploadReadiness = c => checkUploadRoute(c);
     // Displays that can take remote uploads get their WebRTC service ready while the customer picks files
     const remoteCapable = list.filter(c => isCloudDevice(c) && p2pAvailable(c)).map(c => c.piDeviceId);
@@ -619,11 +620,7 @@ export default function Upload() {
                       const isSelected = selectedDevices.includes(c.id);
                       const status = statusObj.checking
                         ? 'checking'
-                        : statusObj.ok !== undefined
-                        ? statusObj.ok
-                          ? 'online'
-                          : 'offline'
-                        : 'unknown';
+                        : deviceState(c, { [c.id]: statusObj.ok === undefined ? undefined : statusObj });
 
                       return (
                         <label

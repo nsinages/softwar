@@ -9,7 +9,6 @@
 import axios from 'axios';
 import { replaceDevices } from '../data/store';
 import { LOGGED_OUT_EVENT } from './authApi';
-import { heartbeatFrom } from '../utils/deviceStatus';
 
 // Mode detection lives in ./mode.js (also used by the device store); re-exported here.
 export { connectionMode, isCloudMode } from './mode';
@@ -88,12 +87,8 @@ function toStoreDevice(d) {
     hostname: d.hostname || undefined,
     ip: d.ip || '',
     port: d.port || 5000,
-    online: d.online,
-    lastSeen: d.lastSeen,
     // The display and this browser use the same internet connection (same Wi-Fi, most likely)
     sameNetwork: d.sameNetwork === true,
-    // Authoritative online status: the Pi's authenticated cloud heartbeat (see utils/deviceStatus.js)
-    heartbeat: d.registration === 'saved' ? null : heartbeatFrom(d),
     agentVersion: d.agentVersion || null,
     capabilities: d.capabilities || [],
     storage: d.storage || null,
@@ -115,8 +110,16 @@ let p2pConfig = { enabled: false, iceServers: [] };
 /** Remote upload (WebRTC) settings from the last device list: { enabled, iceServers } (STUN only). */
 export const getP2PConfig = () => p2pConfig;
 
+// The list brings each display's IP, account details and remote-upload readiness. Health is never read
+// from it (api/localHealth.js), so it is reloaded rarely to keep website and database requests low.
+export const DEVICE_LIST_MS = 120_000;
+let listRequestedAt = 0;
+/** Is it time to load the device list again? (counted from the last attempt, also a failed one) */
+export const deviceListDue = (now = Date.now()) => now - listRequestedAt >= DEVICE_LIST_MS;
+
 /** Load this account's Pis from the cloud into the local device cache. */
 export async function syncCloudDevices() {
+  listRequestedAt = Date.now();
   try {
     const res = await axios.get('/api/devices', { timeout: 15000 });
     const list = (res.data.devices || []).map(toStoreDevice);
@@ -230,20 +233,6 @@ export async function cloudRemove(device) {
 }
 
 // ---- Device actions (same result shapes as piApi.js) ------------------------
-
-export async function cloudStatus(device) {
-  const start = Date.now();
-  try {
-    const res = await axios.get(deviceUrl(device, 'status'), { timeout: 10000 });
-    const latency = Date.now() - start;
-    const hb = { heartbeatAgeMs: res.data.heartbeatAgeMs, onlineWindowMs: res.data.onlineWindowMs };
-    return res.data.ok
-      ? { ok: true, data: res.data.data, latency, lastSeen: res.data.lastSeen, ...hb }
-      : { ok: false, saved: Boolean(res.data.saved), error: res.data.error, data: res.data.data, latency, lastSeen: res.data.lastSeen, ...hb };
-  } catch (error) {
-    return { ok: false, error: cloudError(error, 'Status check'), latency: Date.now() - start };
-  }
-}
 
 export async function cloudMedia(device) {
   try {

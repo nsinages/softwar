@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { getDevices } from '../data/store';
 import { getPiMedia, getPiStatus, deleteMediaFiles } from '../api/piApi';
+import { deviceState } from '../utils/deviceStatus';
 import MediaCard from '../components/MediaCard';
 import { previewBridgeEligible, openBridgeWindow, closeBridgeWindow, loadPreviewsViaBridge, loadFileViaBridge, cachedLanPreview,
   loadPreviewsDirect, loadPreviewsRemote, fetchFromDisplay, directWorks, freezeDirect, freezeViaBridge } from '../api/lanBridge';
@@ -452,7 +453,7 @@ export default function Media() {
   useEffect(() => () => dropPreviewBlob(), []);
 
   const currentMedia = piStatus?.data?.current_media;
-  const piStatusStr = !piStatus ? 'unknown' : piStatus.ok ? 'online' : 'offline';
+  const piStatusStr = piStatus && selectedDevice ? deviceState(selectedDevice, { [selectedDevice.id]: piStatus }) : 'unknown';
 
   return (
     <div>
@@ -519,7 +520,7 @@ export default function Media() {
                 <StatusBadge status={piStatusStr} />
               </div>
 
-              {piStatus?.ok && (
+              {(piStatus?.ok || (selectedDevice.cloud && piStatus && !error)) && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
                   <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Files on display</span>
                   <strong style={{ fontSize: 'var(--text-sm)', color: 'var(--text-primary)' }}>

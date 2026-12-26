@@ -724,6 +724,7 @@ tbody tr:hover {
   box-shadow: 0 0 0 0 var(--success-glow);
   animation: pulse-online 2s infinite;
 }
+.dot-away { background: var(--text-muted); }
 .dot-offline {
   background: var(--danger);
 }

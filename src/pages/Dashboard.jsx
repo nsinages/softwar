@@ -17,7 +17,7 @@ import DeviceCard from '../components/DeviceCard';
 import CloudDashboardDevices from '../components/CloudDashboardDevices';
 
 export default function Dashboard({ user }) {
-  // read on every render: each status refresh also brings new heartbeats from the website
+  // read on every render: the device list is reloaded in the background
   const devices = getDevices();
   const { statusMap, isChecking, refresh } = usePiStatus();
   const navigate = useNavigate();
@@ -48,7 +48,7 @@ export default function Dashboard({ user }) {
             <div className="stat-value" style={{ color: 'var(--success)' }}>
               {onlineDevices.length}
             </div>
-            <span className="stat-subtext">Responding on network</span>
+            <span className="stat-subtext">{user ? 'Answering on this Wi-Fi' : 'Responding on network'}</span>
           </div>
           <div className="stat-icon-wrapper">
             <CheckCircle2 size={22} />
@@ -57,11 +57,11 @@ export default function Dashboard({ user }) {
 
         <div className="stat-card danger">
           <div className="stat-content">
-            <span className="stat-label">Offline</span>
-            <div className="stat-value" style={{ color: offlineDevices.length > 0 ? 'var(--danger)' : 'var(--text-muted)' }}>
+            <span className="stat-label">{user ? 'Not reachable' : 'Offline'}</span>
+            <div className="stat-value" style={{ color: offlineDevices.length > 0 && !user ? 'var(--danger)' : 'var(--text-muted)' }}>
               {offlineDevices.length}
             </div>
-            <span className="stat-subtext">Unreachable / inactive</span>
+            <span className="stat-subtext">{user ? 'Off, or on another network' : 'Unreachable / inactive'}</span>
           </div>
           <div className="stat-icon-wrapper">
             <AlertCircle size={22} />

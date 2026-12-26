@@ -18,10 +18,10 @@ import {
 } from 'lucide-react';
 import { getDevices, saveDevice, updateDevice, deleteDevice, DEVICES_CHANGED_EVENT } from '../data/store';
 import { getPiStatus } from '../api/piApi';
-import { isCloudMode, isCloudDevice, cloudRename, cloudRemove, syncCloudDevices } from '../api/cloudApi';
+import { isCloudMode, isCloudDevice, cloudRename, cloudRemove, syncCloudDevices, deviceListDue } from '../api/cloudApi';
 import { checkUploadRoute } from '../api/p2pUpload';
 import { usePiStatus } from '../hooks/usePiStatus';
-import { deviceState, statusCounts, lanState } from '../utils/deviceStatus';
+import { deviceState, statusCounts } from '../utils/deviceStatus';
 import CloudAddDevice from '../components/CloudAddDevice';
 import LegacyDevicesPanel from '../components/LegacyDevicesPanel';
 import StatusBadge from '../components/StatusBadge';
@@ -56,7 +56,7 @@ export default function Devices() {
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleteLoading, setDeleteLoading] = useState(false);
   const [testResults, setTestResults] = useState({});
-  // One status rule for every page: the shared poller (heartbeat + same-Wi-Fi check), plus Test results
+  // One status rule for every page: the shared poller (this browser's own check), plus Test results
   const { statusMap } = usePiStatus();
   const statusView = useMemo(() => ({ ...statusMap, ...testResults }), [statusMap, testResults]);
   const counts = statusCounts(devices, statusView);
@@ -77,7 +77,7 @@ export default function Devices() {
   useEffect(() => {
     const onChange = () => setDevices(getDevices());
     window.addEventListener(DEVICES_CHANGED_EVENT, onChange);
-    if (cloud) {
+    if (cloud && deviceListDue()) {
       syncCloudDevices(); // failures are shown once, in the app-wide banner
     }
     return () => window.removeEventListener(DEVICES_CHANGED_EVENT, onChange);
@@ -299,7 +299,7 @@ export default function Devices() {
   async function handleTest(device) {
     setTestingId(device.id);
     setTestResults(r => ({ ...r, [device.id]: null }));
-    // Cloud displays: online = the Pi's cloud heartbeat; plus how files can reach it from here
+    // This browser asks the display itself; plus how files can reach it from here
     // (same Wi-Fi, or WebRTC from any network)
     const [result, upload] = await Promise.all([
       getPiStatus(device),
@@ -463,7 +463,7 @@ export default function Devices() {
             }}
           >
             <span className="dot dot-offline" style={{ width: 6, height: 6 }} />
-            <span style={{ color: 'var(--text-muted)' }}>Offline:</span>
+            <span style={{ color: 'var(--text-muted)' }}>{cloud ? 'Not reachable:' : 'Offline:'}</span>
             <strong style={{ color: 'var(--danger)' }}>
               {counts.offline}
             </strong>
@@ -506,10 +506,8 @@ export default function Devices() {
               {filtered.map(device => {
                 const testResult = testResults[device.id];
                 const isTesting = testingId === device.id;
-                // Same rule as the Dashboard and the sidebar (utils/deviceStatus.js): cloud displays are
-                // online while their authenticated heartbeat is fresh, whatever this browser can reach.
+                // Same rule as the Dashboard and the sidebar (utils/deviceStatus.js)
                 const status = isTesting ? 'checking' : deviceState(device, statusView);
-                const lan = cloud && device.registration !== 'saved' ? lanState(device, statusView[device.id]) : 'unknown';
 
                 return (
                   <tr key={device.id}>
@@ -567,9 +565,9 @@ export default function Devices() {
 
                     <td data-label="Status">
                       <StatusBadge status={status} />
-                      {testResult && lan !== 'unknown' && (
+                      {testResult && status === 'unreachable' && (
                         <div style={{ fontSize: '11px', marginTop: 3, color: 'var(--text-muted)' }}>
-                          {lan === 'reachable' ? 'Reachable on this Wi-Fi' : status === 'online' ? 'Not on this Wi-Fi (connected through the internet)' : 'Not reachable on this Wi-Fi'}
+                          The display is off, or this phone or computer cannot reach it on this Wi-Fi
                         </div>
                       )}
                       {testResult?.upload && (
