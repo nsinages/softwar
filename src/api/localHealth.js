@@ -55,6 +55,12 @@ function writeHealth(piDeviceId, entry) {
   } catch { /* storage full or blocked: the live result is still shown */ }
 }
 
+/** Forget the current account's results (logout: display names must not stay on a shared computer). */
+export function clearHealthCache() {
+  const key = cacheKey();
+  try { if (key) storage()?.removeItem(key); } catch { /* storage blocked */ }
+}
+
 /** Status-map entry (same shape usePiStatus/getPiStatus return) from a cached record. */
 export function entryFromCache(cached) {
   if (!cached) return null;

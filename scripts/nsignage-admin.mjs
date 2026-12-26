@@ -23,7 +23,7 @@ import { loadEnvFile } from './lib/env.mjs';
 loadEnvFile();
 
 const { asSystem, closeDb } = await import('../api/_lib/db.js');
-const { revokeSessions } = await import('../api/_lib/auth.js');
+const { revokeSessions, releaseDevice } = await import('../api/_lib/auth.js');
 const { newRecoveryKey, hashRecoveryKey, normalizeUsername, validateUsername, hashPassword } = await import('../api/_lib/password.js');
 const crypto = await import('node:crypto');
 
@@ -134,8 +134,7 @@ Give the customer this one-time key (by phone or in person):
       const owner = await asSystem(async (t) => {
         const [d] = await t`select owner_id from nsignage.devices where id = ${arg} for update`;
         if (!d?.owner_id) throw new Fail('This Pi is not registered to any account');
-        await t`update nsignage.devices set owner_id = null, added_at = null, added_via = null, nickname = null, location = null
-                where id = ${arg}`;
+        await releaseDevice(t, arg, d.owner_id); // same clean-up as Devices → delete on the website
         await event(t, 'staff-unlink-device', d.owner_id, {}, arg);
         return d.owner_id;
       });

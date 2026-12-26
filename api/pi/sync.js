@@ -128,7 +128,9 @@ export default async function handler(req, res) {
       await setContext(t, 'system');
       const [existing] = await t`
         select d.id, d.secret_hash, d.owner_id, d.last_seen_at, host(d.local_ip) as local_ip, d.display_orientation, d.image_durations,
-               exists (select 1 from nsignage.legacy_browser_devices l where l.device_id = d.id) as legacy_claimed
+               exists (select 1 from nsignage.legacy_browser_devices l where l.device_id = d.id) as legacy_claimed,
+               exists (select 1 from nsignage.device_events e where e.device_id = d.id and e.event_type = 'ip-changed'
+                       and e.created_at > now() - interval '5 minutes') as ip_change_noted
         from nsignage.devices d where d.id = ${deviceId} for update`;
       if (!existing) {
         // Registration needs no prior credential, so cap how many NEW device ids one public network
@@ -169,8 +171,8 @@ export default async function handler(req, res) {
           media_hash = ${mediaHash},
           last_seen_at = now()
         where id = ${deviceId}`;
-      // Connection history (only on changes, not on every heartbeat)
-      if (existing && report.localIp && existing.local_ip && existing.local_ip !== report.localIp) {
+      // Connection history (only on changes, not on every heartbeat; an address that keeps changing is noted every 5 min)
+      if (existing && !existing.ip_change_noted && report.localIp && existing.local_ip && existing.local_ip !== report.localIp) {
         await t`insert into nsignage.device_events (device_id, event_type, ip_address, details)
                 values (${deviceId}, 'ip-changed', ${report.localIp}::inet, ${t.json({ previous: existing.local_ip })})`;
       }

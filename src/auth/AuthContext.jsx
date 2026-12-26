@@ -7,10 +7,9 @@
 // =============================================
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { getMe, getAuthConfig, logout as apiLogout, LOGGED_OUT_EVENT } from '../api/authApi';
-import { clearThumbnails } from '../api/thumbApi';
 import { syncCloudDevices } from '../api/cloudApi';
 import { replaceDevices } from '../data/store';
-import { setHealthAccount } from '../api/localHealth';
+import { setHealthAccount, clearHealthCache } from '../api/localHealth';
 
 const AuthContext = createContext(null);
 
@@ -39,11 +38,17 @@ export function AuthProvider({ children }) {
   }, [enter]);
 
   const logout = useCallback(async () => {
-    await apiLogout();
-    clearThumbnails(); // decrypted previews must not survive for the next person using this browser
-    setHealthAccount('');
-    replaceDevices([]);
-    setState({ status: 'out', user: null, error: '', loadError: '', notice: 'You have been logged out.' });
+    const res = await apiLogout();
+    clearHealthCache();
+    // Previews and display connections must not survive for the next person using this browser: every
+    // module that keeps some drops them on this event (as when the session ends by itself)
+    window.dispatchEvent(new Event(LOGGED_OUT_EVENT));
+    setState({
+      status: 'out', user: null, error: '', loadError: '',
+      // the session cookie can only be ended by the website: never claim it when that failed
+      notice: res.ok ? 'You have been logged out.'
+        : 'The website could not be reached, so you may still be signed in on this browser. Check the internet connection, reload the page and log out again.',
+    });
   }, []);
 
   const reloadDevices = useCallback(async () => {

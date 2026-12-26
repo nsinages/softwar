@@ -103,7 +103,11 @@ export function piProxyHandler(req, res) {
       timeout: isUpload ? UPLOAD_TIMEOUT : STATUS_TIMEOUT,
     },
     (proxyRes) => {
-      const resHeaders = { 'x-content-type-options': 'nosniff' };
+      // A device on the network must never get to run a page or script as part of this website
+      const resHeaders = {
+        'x-content-type-options': 'nosniff',
+        'content-security-policy': "sandbox; default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'",
+      };
       for (const name of FORWARD_RESPONSE_HEADERS) {
         if (proxyRes.headers[name] !== undefined) resHeaders[name] = proxyRes.headers[name];
       }

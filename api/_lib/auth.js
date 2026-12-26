@@ -16,6 +16,7 @@
 // =============================================
 import { sha256, randomToken, httpError, DEVICE_ID_RX, SAVED_ID_RX, deviceFromRow } from './cloud.js';
 import { asSystem, setContext, withContext, ms } from './db.js';
+import { cancelDeviceTransfers } from './transfers.js';
 
 const LEGACY_COOKIE = 'ns_session';
 const SESSION_DAYS = Math.min(90, Math.max(1, Number(process.env.NSIGNAGE_SESSION_DAYS) || 30));
@@ -246,6 +247,27 @@ export async function linkDevice(t, user, deviceId, { name, location, via }) {
   await setContext(t, 'user', { user: user.id });
   console.log('[N-SIGNAGE CLOUD] device linked', JSON.stringify({ user: user.id, deviceId, via }));
   return deviceFromRow(r);
+}
+
+/**
+ * Take a Pi off its owner's account ('system' context) with everything that belonged to that owner:
+ * waiting deletes, unfinished transfers, codes, the pinned receiver key and display settings.
+ * The secret is cleared so a re-flashed Pi can register again. Files on the Pi are NOT deleted.
+ * Used by the website (Devices → delete) and by staff (npm run admin -- unlink-device).
+ * @returns {Promise<boolean>} false when `ownerId` does not own it
+ */
+export async function releaseDevice(t, deviceId, ownerId) {
+  const [r] = await t`update nsignage.devices
+                      set owner_id = null, added_at = null, added_via = null, nickname = null, location = null, secret_hash = null,
+                          display_orientation = 'landscape', image_durations = '{}'::jsonb
+                      where id = ${deviceId} and owner_id = ${ownerId} returning id`;
+  if (!r) return false;
+  await cancelDeviceTransfers(t, deviceId, 'Device removed from the account');
+  await t`update nsignage.device_commands set state = 'withdrawn' where device_id = ${deviceId} and state = 'queued'`;
+  await t`delete from nsignage.pairing_codes where device_id = ${deviceId}`;
+  await t`delete from nsignage.legacy_browser_devices where device_id = ${deviceId}`;
+  await t`delete from nsignage.device_receivers where device_id = ${deviceId}`; // a new owner pins the receiver key afresh
+  return true;
 }
 
 // ---- Legacy anonymous browser session (read-only) ------------------------------

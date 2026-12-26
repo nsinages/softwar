@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { login, register, recoverAccount, PASSWORD_MIN, USERNAME_RX } from '../api/authApi';
 import { useAuth } from '../auth/AuthContext';
+import { safeNext } from '../utils/safeNext';
 import RecoveryKeyNotice from '../components/RecoveryKeyNotice';
 import logo from '../assets/logo.png';
 
@@ -21,12 +22,6 @@ const TITLES = {
   register: ['Create your account', 'Choose a username and password. No email address is needed.'],
   recover: ['Reset your password', 'Enter your username and the recovery key you saved when the account was created.'],
 };
-
-/** Only allow returning to pages of this site. */
-function safeNext(next) {
-  return typeof next === 'string' && next.startsWith('/') && !next.startsWith('//') && !/^\/(login|register|forgot-password|logout)\b/.test(next)
-    ? next : '/dashboard';
-}
 
 function BrandPanel() {
   return (

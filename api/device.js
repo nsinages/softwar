@@ -15,6 +15,7 @@ import { withCustomer, requireOwnedDevice } from './_lib/auth.js';
 
 const CMD_ID_RX = /^[0-9a-f-]{36}$/i;
 const MAX_DELETE_FILES = 100;
+const MAX_QUEUED_DELETES = 1000; // per display = the most files a display reports
 
 function statusAction(device, now = Date.now()) {
   const online = isOnline(device, now);
@@ -95,6 +96,10 @@ export default async function handler(req, res) {
         if (!Array.isArray(names) || !names.length || names.length > MAX_DELETE_FILES) throw httpError(400, `Choose 1 to ${MAX_DELETE_FILES} files`);
         if (!names.every((n) => typeof n === 'string' && MEDIA_NAME_RX.test(n))) throw httpError(400, 'Invalid filename');
         const filenames = [...new Set(names)];
+        const [{ n }] = await t`select count(*)::int as n from nsignage.device_commands where device_id = ${deviceId} and state = 'queued'`;
+        if (n + filenames.length > MAX_QUEUED_DELETES) {
+          throw httpError(429, 'Too many files are already waiting to be deleted on this display. Wait until it has deleted them.', 'too-many-commands');
+        }
         // RLS (commands_owner) only allows commands for the customer's own Pi
         // A file already waiting to be deleted is not queued again.
         const rows = await t`

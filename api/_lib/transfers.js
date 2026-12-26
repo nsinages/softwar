@@ -294,6 +294,7 @@ export async function createDirectTransfer(t, user, device, rc, body, opts = {})
   const original = String(body.filename || '');
   const type = mediaTypeOf(original);
   if (!type) throw httpError(415, 'Unsupported file type.', 'unsupported-type');
+  if (type.kind === 'youtube') throw httpError(415, 'YouTube links cannot be sent this way. Connect to the same Wi-Fi as the display and try again.', 'unsupported-type');
   const filename = safeMediaName(original);
   const size = Number(body.size);
   if (!Number.isSafeInteger(size) || size <= 0) throw httpError(400, 'Invalid file size');

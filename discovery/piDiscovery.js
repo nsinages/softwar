@@ -569,13 +569,20 @@ const MAX_CONCURRENT_FINDS = 4;
 let activeFinds = 0;
 
 export function discoveryRequestHandler(req, res) {
-  const url = new URL(req.url || '/', 'http://localhost');
   const send = (code, body) => {
     res.statusCode = code;
     res.setHeader('Content-Type', 'application/json');
     res.setHeader('Cache-Control', 'no-store');
     res.end(JSON.stringify(body));
   };
+
+  let url;
+  try {
+    url = new URL(req.url || '/', 'http://localhost');
+  } catch { // e.g. "//": without this, one bad address would stop the whole server
+    send(400, { error: 'Invalid address' });
+    return;
+  }
 
   if (req.method === 'GET' && url.pathname === '/health') {
     send(200, { ok: true, service: 'n-signage-discovery', interfaces: lanIPv4Interfaces().length });

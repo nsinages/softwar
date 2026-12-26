@@ -19,6 +19,7 @@
 // =============================================
 
 import crypto from 'node:crypto';
+import net from 'node:net';
 
 // Pi sync cadence (each sync = 1 API request + 1 DB transaction):
 //   owned, idle Pi    → IDLE_POLL_SECONDS (default 60 s: ~60 requests/hour per Pi)
@@ -67,7 +68,7 @@ export function clientIp(req) {
 }
 
 function ipv6Prefix64(ip) {
-  if (!ip.includes(':')) return null;
+  if (!net.isIPv6(ip)) return null; // malformed text must never reach the arithmetic below
   const [head, tail] = ip.split('::');
   const h = head ? head.split(':') : [];
   const t = tail !== undefined && tail ? tail.split(':') : [];
@@ -85,6 +86,15 @@ export function networkKey(ip) {
   const p = ipv6Prefix64(ip);
   return p ? `${p}::/64` : null;
 }
+
+/**
+ * Rate-limit / log key of the caller's network. An IPv6 user owns a whole /64 (2^64 addresses), so
+ * limits count the /64: counting single addresses would let anyone start afresh with each request.
+ */
+export const clientKey = (req) => {
+  const ip = clientIp(req);
+  return keyHash(networkKey(ip) || ip);
+};
 
 // ---- HTTP helpers ----------------------------------------------------------
 
@@ -114,13 +124,19 @@ export function httpError(status, message, reason) {
   return err;
 }
 
+/** The request's JSON object. Anything else (null, a list, a number, broken JSON) is a 400. */
 export function readJsonBody(req) {
-  const b = req.body;
-  if (b && typeof b === 'object') return b;
-  if (typeof b === 'string') {
-    try { return JSON.parse(b); } catch { throw httpError(400, 'Invalid JSON body'); }
+  let b;
+  try {
+    b = req.body; // Vercel parses here and throws on broken JSON
+    if (typeof b === 'string' && b) b = JSON.parse(b);
+  } catch { throw httpError(400, 'Invalid JSON body'); }
+  if (b === undefined || b === null || b === '') {
+    if (typeof req.body === 'string' && req.body) throw httpError(400, 'Invalid JSON body'); // the text "null"
+    return {};
   }
-  return {};
+  if (typeof b !== 'object' || Array.isArray(b) || Buffer.isBuffer(b)) throw httpError(400, 'Invalid JSON body');
+  return b;
 }
 
 /**
@@ -295,7 +311,7 @@ export function cleanReport(body) {
         .slice(0, 1000)
         .map((m) => ({
           name: m.name,
-          size: Number.isFinite(m.size) ? m.size : null,
+          size: Number.isSafeInteger(m.size) && m.size >= 0 ? m.size : null,
           type: m.type === 'video' || m.type === 'image' ? m.type : 'unknown',
         }))
     : [];

@@ -58,7 +58,9 @@ export default defineConfig(({ command, mode }) => {
     },
 
     server: {
-      host: '0.0.0.0',
+      // `npm run dev` works with the real database, so only this computer can open it.
+      // To test on a phone: npm run dev -- --host   (LAN dashboard mode is always on the network)
+      host: devMode === 'lan' ? '0.0.0.0' : 'localhost',
       port: 5173
     }
   }
