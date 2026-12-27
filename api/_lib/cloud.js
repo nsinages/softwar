@@ -20,6 +20,7 @@
 
 import crypto from 'node:crypto';
 import net from 'node:net';
+import { MAX_ORDER_FILES } from '../../shared/playOrder.js';
 
 // Pi sync cadence (each sync = 1 API request + 1 DB transaction):
 //   owned, idle Pi    → IDLE_POLL_SECONDS (default 60 s: ~60 requests/hour per Pi)
@@ -192,6 +193,18 @@ export function cleanImageDurations(raw) {
   return out;
 }
 
+// Play order chosen by the customer: a list of file names, first to last ([] = by name). It is kept in
+// the same JSON column as the display times under a key that can never be a file name ("/" is not
+// allowed in one), so it needs no database change and is cleared together with them.
+export const MEDIA_ORDER_KEY = '/order';
+export const MAX_MEDIA_ORDER_BYTES = 48_000; // the column holds 64 KB, shared with the display times
+
+/** Stored value → only valid names, each once. */
+export function cleanMediaOrder(raw) {
+  if (!Array.isArray(raw)) return [];
+  return [...new Set(raw.filter((n) => typeof n === 'string' && MEDIA_NAME_RX.test(n)))].slice(0, MAX_ORDER_FILES);
+}
+
 const num = (v) => (v === null || v === undefined ? null : Number(v));
 
 /**
@@ -229,6 +242,7 @@ export function deviceFromRow(r) {
     orientation: ORIENTATIONS.includes(r.display_orientation) ? r.display_orientation : 'landscape',
     reportedOrientation: ORIENTATIONS.includes(r.reported_orientation) ? r.reported_orientation : null,
     imageDurations: cleanImageDurations(r.image_durations),
+    mediaOrder: cleanMediaOrder(r.image_durations?.[MEDIA_ORDER_KEY]),
     media: r.media || [],
     mediaHash: r.media_hash || null,
     currentMedia: r.current_media || null,
@@ -279,6 +293,7 @@ export function publicView(device, now = Date.now()) {
     orientation: device.orientation || 'landscape',
     reportedOrientation: device.reportedOrientation || null,
     imageDurations: device.imageDurations || {},
+    mediaOrder: device.mediaOrder || [],
     method: 'cloud',
   };
 }
@@ -295,7 +310,7 @@ export function hasCapability(device, name) {
 }
 
 // Capabilities a Pi agent may announce (protocol 2+). Unknown values are dropped.
-export const KNOWN_CAPABILITIES = ['sha256', 'range-resume', 'private-blob', 'pairing', 'progress', 'storage', 'orientation', 'image-durations', 'youtube'];
+export const KNOWN_CAPABILITIES = ['sha256', 'range-resume', 'private-blob', 'pairing', 'progress', 'storage', 'orientation', 'image-durations', 'youtube', 'play-order'];
 
 // ---- Validation of what a Pi reports ----------------------------------------
 
