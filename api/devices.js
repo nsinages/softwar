@@ -14,6 +14,9 @@
 //   PATCH  ?deviceId=<id> { imageDuration: { name, seconds } }
 //                                                how long one image is shown (1-3600 s); seconds null = back
 //                                                to the default. Sent to the Pi on its next sync.
+//   PATCH  ?deviceId=<id> { mediaOrder: [file names] }
+//                                                the order files play in, first to last; [] = by name.
+//                                                Sent to the Pi on its next sync.
 //   DELETE ?deviceId=<id>                        unregister (media on the Pi is not touched)
 //
 // Ownership is always proven, never assumed:
@@ -26,6 +29,7 @@ import {
   send, handleError, httpError, readJsonBody, requireSameOrigin, clientIp, clientKey, networkKey, publicView, sha256, keyHash,
   NEARBY_WINDOW_MS, ONLINE_WINDOW_MS, DEVICE_ID_RX, networkClaimEnabled, deviceFromRow, ORIENTATIONS,
   validImageDurationName, validImageDurationSeconds, MAX_IMAGE_DURATIONS, IMAGE_DURATION_MIN, IMAGE_DURATION_MAX,
+  cleanMediaOrder, MEDIA_ORDER_KEY, MAX_MEDIA_ORDER_BYTES,
 } from './_lib/cloud.js';
 import crypto from 'node:crypto';
 import net from 'node:net';
@@ -65,6 +69,16 @@ function cleanImageDuration(raw, current) {
     throw httpError(400, `At most ${MAX_IMAGE_DURATIONS} images can have their own display time.`, 'too-many-image-durations');
   }
   return { name, seconds };
+}
+
+/** The whole play order: a list of file names, each once ([] = by name again). */
+function checkMediaOrder(raw) {
+  const names = cleanMediaOrder(raw);
+  if (!Array.isArray(raw) || names.length !== raw.length) throw httpError(400, 'Invalid play order. Press Refresh and try again.', 'bad-media-order');
+  if (JSON.stringify(names).length > MAX_MEDIA_ORDER_BYTES) {
+    throw httpError(400, 'Too many files to save a play order. Delete files you no longer need, then try again.', 'media-order-too-long');
+  }
+  return names;
 }
 
 function cleanText(v, max) {
@@ -264,11 +278,19 @@ async function rename(t, req, user, deviceId) {
   const location = body.location !== undefined ? cleanText(body.location, 80) : current.location;
   const orientation = body.orientation !== undefined ? cleanOrientation(body.orientation) : current.orientation;
   const duration = body.imageDuration !== undefined ? cleanImageDuration(body.imageDuration, current.imageDurations) : null;
+  const order = body.mediaOrder !== undefined ? checkMediaOrder(body.mediaOrder) : null;
   if (duration) {
     // One key changed atomically in the database: two open tabs editing different images never overwrite each other
     await t`update nsignage.devices
             set image_durations = case when ${duration.seconds}::int is null then image_durations - ${duration.name}::text
                                        else image_durations || jsonb_build_object(${duration.name}::text, ${duration.seconds}::int) end
+            where id = ${deviceId} and owner_id = ${user.id}`;
+  }
+  if (order) {
+    // Only this key changes, so display times set at the same moment are kept
+    await t`update nsignage.devices
+            set image_durations = case when ${order.length}::int = 0 then image_durations - ${MEDIA_ORDER_KEY}::text
+                                       else image_durations || jsonb_build_object(${MEDIA_ORDER_KEY}::text, to_jsonb(${order}::text[])) end
             where id = ${deviceId} and owner_id = ${user.id}`;
   }
   if (current.registration === 'saved') {

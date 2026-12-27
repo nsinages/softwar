@@ -98,6 +98,7 @@ function toStoreDevice(d) {
     orientation: d.orientation === 'portrait' ? 'portrait' : 'landscape',
     reportedOrientation: d.reportedOrientation || null,
     imageDurations: d.imageDurations && typeof d.imageDurations === 'object' ? d.imageDurations : {},
+    mediaOrder: Array.isArray(d.mediaOrder) ? d.mediaOrder : [],
     addedVia: d.via || null,
     createdAt: d.addedAt ? new Date(d.addedAt).toISOString() : undefined,
     // Remote (different-network) upload over WebRTC: present only when the website enables it
@@ -228,6 +229,21 @@ export async function cloudSetImageDuration(device, name, seconds) {
     return { ok: true, imageDurations: res.data?.device?.imageDurations || {} };
   } catch (error) {
     return { ok: false, error: cloudError(error, 'Saving the display time') };
+  }
+}
+
+/** The order files play in on this display (file names, first to last); [] = by name. */
+export async function cloudSetMediaOrder(device, names) {
+  try {
+    const res = await axios.patch(
+      `/api/devices?deviceId=${encodeURIComponent(device.piDeviceId)}`,
+      { mediaOrder: names },
+      { timeout: 15000 },
+    );
+    syncCloudDevices(); // refresh the local device cache in the background
+    return { ok: true, mediaOrder: res.data?.device?.mediaOrder || [] };
+  } catch (error) {
+    return { ok: false, error: cloudError(error, 'Saving the play order') };
   }
 }
 

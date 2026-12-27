@@ -14,6 +14,7 @@ import {
   Loader2,
   Snowflake,
   Trash2,
+  ListOrdered,
 } from 'lucide-react';
 import { getDevices } from '../data/store';
 import { usePiStatus } from '../hooks/usePiStatus';
@@ -25,7 +26,9 @@ import { previewBridgeEligible, openBridgeWindow, closeBridgeWindow, loadPreview
 import { p2pAvailable, getThumbP2P, thumbsSupportedP2P, getMediaP2P, freezeP2P } from '../api/p2pUpload';
 import { armRemoteUpload } from '../api/webrtcApi';
 import ConfirmModal from '../components/ConfirmModal';
-import { isCloudDevice, cloudSetImageDuration } from '../api/cloudApi';
+import PlayOrderPanel from '../components/PlayOrderPanel';
+import { isCloudDevice, cloudSetImageDuration, cloudSetMediaOrder } from '../api/cloudApi';
+import { sortByPlayOrder } from '../../shared/playOrder.js';
 import StatusBadge from '../components/StatusBadge';
 import { deviceName, initialDeviceId } from '../utils/deviceDisplay';
 
@@ -114,6 +117,31 @@ export default function Media() {
     const device = selectedDevice;
     const r = await cloudSetImageDuration(device, name, seconds);
     if (r.ok && durationDeviceId.current === device.id) setDurations(r.imageDurations);
+    return r;
+  }
+
+  // Play order chosen for the selected display (file names, first to last; others follow by name)
+  const [order, setOrder] = useState([]);
+  const [arranging, setArranging] = useState(false);
+  const [orderNote, setOrderNote] = useState('');
+  useEffect(() => {
+    setOrder(selectedDevice?.mediaOrder || []);
+    setArranging(false);
+    setOrderNote('');
+  }, [selectedDevice]);
+  // An older display does not know the play order yet: no numbers that its screen would not follow
+  const followsOrder = Boolean(selectedDevice?.capabilities?.includes('play-order'));
+
+  async function handleOrderSave(names) {
+    const device = selectedDevice;
+    const r = await cloudSetMediaOrder(device, names);
+    if (r.ok && currentDeviceId.current === device.id) {
+      setOrder(r.mediaOrder);
+      setArranging(false);
+      setOrderNote(followsOrder
+        ? 'Play order saved. The display uses it within about a minute, starting with number 1.'
+        : 'Play order saved. The display uses it after it gets the N-Signage update.');
+    }
     return r;
   }
 
@@ -256,8 +284,11 @@ export default function Media() {
     setDeleteNote({ text: `The display has not answered yet. It deletes ${files(queued.length)} as soon as it is online. ${problem}`, error: true });
   }
 
+  const orderedMedia = useMemo(() => sortByPlayOrder(mediaList, order, nameOf), [mediaList, order]);
+  const placeOf = useMemo(() => new Map(orderedMedia.map((m, i) => [nameOf(m), i + 1])), [orderedMedia]);
+
   const filteredMedia = useMemo(() => {
-    let list = mediaList;
+    let list = orderedMedia;
     if (filterType !== 'all') {
       list = list.filter(m => {
         const f = m.filename || m.name || '';
@@ -271,7 +302,7 @@ export default function Media() {
       list = list.filter(m => (m.filename || m.name || '').toLowerCase().includes(q));
     }
     return list;
-  }, [mediaList, filterType, searchQ]);
+  }, [orderedMedia, filterType, searchQ]);
 
   const allShownSelected = filteredMedia.length > 0 && filteredMedia.every((m) => selected.has(nameOf(m)));
 
@@ -555,7 +586,7 @@ export default function Media() {
           <button
             className="btn btn-secondary"
             onClick={fetchAll}
-            disabled={loading}
+            disabled={loading || arranging}
             title="Refresh media files from this display"
           >
             {loading ? (
@@ -593,6 +624,15 @@ export default function Media() {
           </button>
         </div>
       ) : (
+        arranging ? (
+          <PlayOrderPanel
+            media={orderedMedia}
+            previewOf={(m) => cachedLanPreview(selectedDevice, m)}
+            pendingUpdate={!followsOrder}
+            onSave={handleOrderSave}
+            onClose={() => setArranging(false)}
+          />
+        ) : (
         <>
           {/* Filter Toolbar */}
           <div
@@ -648,6 +688,16 @@ export default function Media() {
               </div>
             </div>
 
+            {mediaList.length > 1 && !selecting && isCloudDevice(selectedDevice) && (
+              <button
+                className="btn btn-sm btn-secondary"
+                onClick={() => { setOrderNote(''); setArranging(true); }}
+                title="Choose which file plays first, second and last"
+              >
+                <ListOrdered size={13} /> Play order
+              </button>
+            )}
+
             {mediaList.length > 0 && (
               <button
                 className={`btn btn-sm ${selecting ? 'btn-secondary' : 'btn-danger'}`}
@@ -689,6 +739,9 @@ export default function Media() {
                 <Trash2 size={13} /> {selected.size ? `Delete ${files(selected.size)}` : 'Delete'}
               </button>
             </div>
+          )}
+          {orderNote && (
+            <p role="status" style={{ color: 'var(--success)', fontSize: 13, margin: '0 0 12px' }}>{orderNote}</p>
           )}
           {deleteNote && (
             <p role="status" style={{ color: deleteNote.error ? 'var(--danger)' : 'var(--text-secondary)', fontSize: 13, margin: '0 0 12px' }}>{deleteNote.text}</p>
@@ -757,6 +810,7 @@ export default function Media() {
                   <MediaCard
                     key={`${filename}-${idx}`}
                     media={media}
+                    place={followsOrder ? placeOf.get(filename) : undefined}
                     device={selectedDevice}
                     isCurrent={currentMedia === filename}
                     lanPreview={cachedLanPreview(selectedDevice, media)}
@@ -776,6 +830,7 @@ export default function Media() {
             </>
           )}
         </>
+        )
       )}
 
       {/* Delete Confirmation Modal */}

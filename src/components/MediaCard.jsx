@@ -158,7 +158,7 @@ function DurationField({ seconds, onSave, pendingUpdate }) {
   );
 }
 
-export default function MediaCard({ media, device, isCurrent, onPreview, lanPreview, duration, onDurationChange,
+export default function MediaCard({ media, device, place, isCurrent, onPreview, lanPreview, duration, onDurationChange,
   frozen = false, freezeBusy = false, onFreeze, deleting = false, selected = false, onSelect }) {
   const mediaType = getMediaType(media.filename || media.name);
   const filename = media.filename || media.name || 'unknown';
@@ -374,6 +374,7 @@ export default function MediaCard({ media, device, isCurrent, onPreview, lanPrev
           }}
           title={filename}
         >
+          {place && <span className="play-order-badge" title={`Plays number ${place}`}>{place}</span>}
           {filename}
         </div>
 
