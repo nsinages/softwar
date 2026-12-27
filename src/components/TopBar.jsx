@@ -2,8 +2,10 @@
 // N Signage — TopBar Header Component
 // =============================================
 import React from 'react';
-import { useLocation } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { User } from 'lucide-react';
+import logo from '../assets/logo.png';
+import logoIcon from '../assets/logo-icon.png';
 
 const PAGE_TITLES = {
   '/': { title: 'Dashboard', subtitle: 'Overview of all digital signage devices' },
@@ -31,8 +33,12 @@ export default function TopBar({
 
   return (
     <header className="topbar">
-      {/* Left: Page Title */}
+      {/* Left: Logo (phones and small tablets, where the sidebar is hidden) + Page Title */}
       <div className="topbar-left">
+        <Link to="/" className="topbar-logo" aria-label="N-Sinages, go to the dashboard">
+          <img src={logo} alt="" className="topbar-logo-full" />
+          <img src={logoIcon} alt="" className="topbar-logo-square" />
+        </Link>
         <div className="topbar-title-wrap">
           <div className="topbar-title">{pageInfo.title}</div>
           {pageInfo.subtitle && <div className="topbar-subtitle">{pageInfo.subtitle}</div>}
