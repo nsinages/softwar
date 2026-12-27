@@ -10,10 +10,13 @@ import {
   Film,
   Plus,
   MonitorPlay,
+  Loader2,
+  Image as ImageIcon,
 } from 'lucide-react';
 import { checkMediaFile, mediaTypeOf, MEDIA_TYPES } from '../../shared/mediaTypes';
 import { youTubeId, makeYouTubeFile, parseYouTubeLink, youTubeThumb } from '../../shared/youtube';
 import { getSettings } from '../data/store';
+import { previewImage } from '../utils/fitImageForDisplay';
 
 // Files picked from disk: photos and videos. YouTube links (.yt) are made by the link box below.
 const ACCEPT = Object.keys(MEDIA_TYPES).filter((e) => MEDIA_TYPES[e].kind !== 'youtube').map((e) => `.${e}`).join(',');
@@ -39,7 +42,8 @@ export default function UploadPanel({ files = [], onFilesChange, disabled = fals
       if (typeError) { msgs.push(`"${file.name}": ${typeError}`); continue; }
       if (next.length >= MAX_FILES) { skipped += 1; continue; }
       const sizeMB = file.size / (1024 * 1024);
-      if (sizeMB > warnSizeMB) {
+      // large pictures are scaled down before they are sent; only videos go at full size
+      if (sizeMB > warnSizeMB && mediaTypeOf(file.name)?.kind === 'video') {
         msgs.push(`"${file.name}" is large (${sizeMB.toFixed(0)} MB). Upload to the display might take longer.`);
       }
       next.push(file);
@@ -297,6 +301,7 @@ function YouTubeLinkBox({ onAdd, disabled }) {
 function FileTile({ file, onRemove, disabled }) {
   const kind = mediaTypeOf(file.name)?.kind;
   const [url, setUrl] = useState('');
+  const [preparing, setPreparing] = useState(kind === 'image');
   const [ytId, setYtId] = useState(file.youTubeId || '');
 
   // A YouTube tile shows the video's picture (read back from the link file when needed)
@@ -307,12 +312,18 @@ function FileTile({ file, onRemove, disabled }) {
     return () => { live = false; };
   }, [file, kind]);
 
-  // One object URL per file, released when the tile goes away
+  // One object URL per file, released when the tile goes away. A very large picture is shown as a
+  // small copy: opening the original here would freeze the page.
   useEffect(() => {
     if (kind !== 'image' && kind !== 'video') return undefined;
-    const u = URL.createObjectURL(file);
-    setUrl(u);
-    return () => URL.revokeObjectURL(u);
+    let live = true;
+    let u = '';
+    (kind === 'image' ? previewImage(file) : Promise.resolve(file)).then((shown) => {
+      if (!live) return;
+      if (shown) { u = URL.createObjectURL(shown); setUrl(u); }
+      setPreparing(false);
+    });
+    return () => { live = false; if (u) URL.revokeObjectURL(u); };
   }, [file, kind]);
 
   return (
@@ -329,6 +340,11 @@ function FileTile({ file, onRemove, disabled }) {
     >
       {kind === 'image' && url && (
         <img src={url} alt={file.name} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+      )}
+      {kind === 'image' && !url && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'center', justifyContent: 'center', height: '100%', color: 'var(--text-muted)', fontSize: 10 }}>
+          {preparing ? <><Loader2 size={22} style={{ animation: 'spin 0.8s linear infinite' }} /> Preparing…</> : <ImageIcon size={28} />}
+        </div>
       )}
       {kind === 'video' && url && (
         <video src={url} muted preload="metadata" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
