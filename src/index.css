@@ -306,6 +306,12 @@ input, select, textarea {
   min-width: 0;
 }
 
+/* The sidebar carries the logo on wide screens; the top bar takes over when it is hidden */
+.topbar-logo { display: none; flex-shrink: 0; border-radius: var(--radius-md); }
+.topbar-logo img { height: 36px; width: auto; border-radius: var(--radius-md); }
+.topbar-logo .topbar-logo-square { display: none; }
+.topbar-logo:focus-visible { outline: 3px solid var(--accent-glow); outline-offset: 2px; }
+
 .topbar-title {
   font-weight: var(--weight-semibold);
   font-size: var(--text-base);
@@ -1074,6 +1080,9 @@ tbody tr:hover {
   /* The bottom tab bar replaces the sidebar */
   .sidebar { display: none; }
   .bottom-nav { display: flex; }
+  .topbar-logo { display: block; }
+  .topbar-title { overflow: hidden; text-overflow: ellipsis; }
+  .topbar-right { flex-shrink: 0; }
 
   .upload-layout {
     grid-template-columns: 1fr;
@@ -1156,6 +1165,9 @@ tbody tr:hover {
     gap: var(--space-2);
   }
 
+  .topbar-left { gap: var(--space-2); }
+  .topbar-logo img { height: 32px; }
+
   .topbar-subtitle {
     display: none;
   }
@@ -1182,6 +1194,12 @@ tbody tr:hover {
   .page-header-actions .btn {
     flex: 1;
   }
+}
+
+/* Very narrow phones: the square logo leaves room for the page title */
+@media (max-width: 380px) {
+  .topbar-logo .topbar-logo-full { display: none; }
+  .topbar-logo .topbar-logo-square { display: block; }
 }
 
 /* ---- Startup / error screen (hosted website) ---- */
