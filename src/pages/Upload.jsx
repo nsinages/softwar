@@ -150,7 +150,8 @@ export default function Upload() {
     return () => watched.forEach((stop) => stop());
   }, [fetchAllStatuses]);
 
-  const isUploading = step === STEP.UPLOADING;
+  const [preparing, setPreparing] = useState(false); // very large pictures are being scaled down
+  const isUploading = step === STEP.UPLOADING || preparing;
 
   // An old copy of this page (tab left open) reloads itself after a website update, never during work
   const busy = useRef(false);
@@ -187,7 +188,7 @@ export default function Upload() {
   }
 
   const canProceedToFile = selectedDevices.length > 0;
-  const canUpload = selectedFiles.length > 0 && selectedDevices.length > 0 && step !== STEP.UPLOADING;
+  const canUpload = selectedFiles.length > 0 && selectedDevices.length > 0 && !isUploading;
 
   function patch(id, u) {
     setUploadStates(prev => ({ ...prev, [id]: { ...prev[id], ...u } }));
@@ -422,7 +423,22 @@ export default function Upload() {
 
     // Pictures larger than the display can draw (Pi GPU limit: 2048 px) show as a black
     // screen, so they are scaled down to 1920 px first. Others are sent unchanged.
-    files = await Promise.all(files.map(f => fitImageForDisplay(f)));
+    setPreparing(true);
+    try {
+      const fitted = [];
+      for (const f of files) {
+        try {
+          fitted.push(await fitImageForDisplay(f));
+        } catch (e) {
+          setFileError(`"${f.name}": ${e.message}`);
+          closeBridgeWindow(bridgeWin.current);
+          return;
+        }
+      }
+      files = fitted;
+    } finally {
+      setPreparing(false);
+    }
     if (files.some((f, i) => f !== selectedFiles[i])) setSelectedFiles(files);
 
     sentFiles.current = files;
@@ -756,9 +772,9 @@ export default function Upload() {
                     disabled={!canUpload}
                     style={{ width: '100%', justifyContent: 'center' }}
                   >
-                    <UploadCloud size={18} />
+                    {preparing ? <Loader2 size={18} style={{ animation: 'spin 0.8s linear infinite' }} /> : <UploadCloud size={18} />}
                     <span>
-                      Upload {selectedFiles.length > 1 ? `${selectedFiles.length} Files ` : ''}to {selectedDevices.length} Device{selectedDevices.length !== 1 ? 's' : ''}
+                      {preparing ? 'Preparing pictures…' : <>Upload {selectedFiles.length > 1 ? `${selectedFiles.length} Files ` : ''}to {selectedDevices.length} Device{selectedDevices.length !== 1 ? 's' : ''}</>}
                     </span>
                   </button>
                   {fileError && (
