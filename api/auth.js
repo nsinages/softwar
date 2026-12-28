@@ -246,9 +246,8 @@ async function resetCheck(req, res) {
     where replace(c.code, '-', '') = ${customerId}`);
   const inTime = Boolean(r) && await asAnonymous(async (t) => (await t`
     select nsignage.rate_limit_hit('reset-customer', ${keyHash(r.id)}, ${RESET_TRIES}, ${RESET_LOCK_S}) as ok`)[0].ok);
-  // An account without displays has nothing to ask about: an admin has to help
   const right = inTime && r.role === 'customer' && !r.disabled && r.account_status === 'active'
-    && r.username === username && r.displays > 0 && r.displays === answer;
+    && r.username === username && r.displays === answer;
   if (!right) {
     await asSystem((t) => t`insert into nsignage.security_events (event, user_id, ip_hash)
                             values (${r && !inTime ? 'reset-locked' : 'reset-failed'}, ${r?.user_id ?? null}, ${clientKey(req)})`);
