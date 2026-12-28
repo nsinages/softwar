@@ -64,7 +64,7 @@ After `npm run db:setup`, update `DATABASE_URL` in Vercel and redeploy, or the l
 
 - Create an admin (staff computer only): `npm run admin -- create-admin <username>`. It prints a one-time
   key. On the website: **Forgot password?** → **I have a one-time key** → choose a password (14+ characters).
-- Admins use the normal login page; `/admin` opens. There they create customer IDs, see customers and
+- Admins use the normal login page; `/admin` opens. There they create customer IDs (typed by hand, 6–24 letters and numbers, hard to guess), see customers and
   displays, disable accounts and reset logins.
 - A customer creates one account at `/register` with the customer ID. The ID is permanent.
 - Forgotten password: username + customer ID + number of displays. 3 tries in 24 hours. The number is easy

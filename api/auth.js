@@ -27,7 +27,7 @@ import {
 } from './_lib/auth.js';
 import {
   hashPassword, verifyPassword, needsRehash, validatePassword, validateUsername, normalizeUsername,
-  newRecoveryKey, hashRecoveryKey, normalizeCustomerId, PASSWORD_MAX,
+  newRecoveryKey, hashRecoveryKey, plainCustomerId, PASSWORD_MAX,
 } from './_lib/password.js';
 import { asSystem, asAnonymous, rateLimit } from './_lib/db.js';
 
@@ -89,12 +89,12 @@ async function register(req, res) {
   await rateLimit('register', clientKey(req), 10, 3600);
   const body = readJsonBody(req);
   const badId = () => httpError(400, 'This customer ID is not valid or was already used. Check it, or contact N-Signage.', 'bad-customer-id');
-  const customerId = normalizeCustomerId(body.customerId);
+  const customerId = plainCustomerId(body.customerId);
   if (!customerId) throw badId();
   // Checked before the username and the (slow) password hash: without a valid ID nobody learns
   // which usernames exist or makes the server work
   const [free] = await asSystem((t) => t`
-    select 1 from nsignage.customer_ids where code = ${customerId} and used_at is null and cancelled_at is null`);
+    select 1 from nsignage.customer_ids where replace(code, '-', '') = ${customerId} and used_at is null and cancelled_at is null`);
   if (!free) {
     await asSystem((t) => t`insert into nsignage.security_events (event, ip_hash) values ('bad-customer-id', ${clientKey(req)})`);
     throw badId();
@@ -104,10 +104,10 @@ async function register(req, res) {
   validatePassword(body.password, username);
   const passwordHash = await hashPassword(body.password);
 
-  const user = await asSystem(async (t) => {
+  const { user, code } = await asSystem(async (t) => {
     // Locked until the transaction ends: two sign-ups at the same moment cannot share one ID
-    const [cid] = await t`select id, label from nsignage.customer_ids
-                          where code = ${customerId} and used_at is null and cancelled_at is null for update`;
+    const [cid] = await t`select id, code, label from nsignage.customer_ids
+                          where replace(code, '-', '') = ${customerId} and used_at is null and cancelled_at is null for update`;
     if (!cid) throw badId();
     // unique(username) makes two simultaneous sign-ups for one name impossible
     const [r] = await t`
@@ -119,10 +119,10 @@ async function register(req, res) {
     await t`update nsignage.customer_ids set user_id = ${r.id}, used_at = now() where id = ${cid.id}`;
     await createSession(t, req, res, r.id);
     await t`insert into nsignage.security_events (event, user_id, ip_hash) values ('account-created', ${r.id}, ${clientKey(req)})`;
-    return userFromRow(r);
+    return { user: userFromRow(r), code: cid.code };
   });
   console.log('[N-SIGNAGE AUTH] account created', JSON.stringify({ user: user.id, username }));
-  send(res, 200, { ok: true, user: userView(user), customerId });
+  send(res, 200, { ok: true, user: userView(user), customerId: code });
 }
 
 async function login(req, res) {
@@ -234,7 +234,7 @@ async function resetCheck(req, res) {
   await rateLimit('reset-ip', clientKey(req), 10, 3600);
   const fail = () => httpError(400, 'These details are not correct. After 3 wrong tries, password reset is locked for 24 hours. Need help? Contact N-Signage.', 'bad-reset');
   const username = normalizeUsername(body.username);
-  const customerId = normalizeCustomerId(body.customerId);
+  const customerId = plainCustomerId(body.customerId);
   const answer = /^\d{1,4}$/.test(String(body.displayCount ?? '').trim()) ? Number(body.displayCount) : null;
   if (!customerId || !username || answer === null) throw fail();
 
@@ -243,7 +243,7 @@ async function resetCheck(req, res) {
     select c.id, c.user_id, u.username, u.role, u.disabled, u.account_status,
            (select count(*)::int from nsignage.devices d where d.owner_id = u.id) as displays
     from nsignage.customer_ids c join nsignage.users u on u.id = c.user_id
-    where c.code = ${customerId}`);
+    where replace(c.code, '-', '') = ${customerId}`);
   const inTime = Boolean(r) && await asAnonymous(async (t) => (await t`
     select nsignage.rate_limit_hit('reset-customer', ${keyHash(r.id)}, ${RESET_TRIES}, ${RESET_LOCK_S}) as ok`)[0].ok);
   // An account without displays has nothing to ask about: an admin has to help

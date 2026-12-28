@@ -9,6 +9,7 @@ import {
   AlertTriangle, Ban, CheckCircle2, Clock, KeyRound, Loader2, Plus, RotateCw, Search, Users, UserCheck, X,
 } from 'lucide-react';
 import { getOverview, createCustomerId, cancelCustomerId, setCustomersActive, resetCustomerLogin } from '../api/adminApi';
+import { CUSTOMER_ID_RX, plainCode } from '../api/authApi';
 import ConfirmModal from '../components/ConfirmModal';
 import CopyButton from '../components/CopyButton';
 
@@ -69,6 +70,7 @@ function Dialog({ title, icon: Icon, onClose, busy, children }) {
 
 function CreateDialog({ onClose, onCreated }) {
   const [name, setName] = useState('');
+  const [customerId, setCustomerId] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [made, setMade] = useState(null);
@@ -76,8 +78,9 @@ function CreateDialog({ onClose, onCreated }) {
   async function submit(e) {
     e.preventDefault();
     if (busy) return;
+    if (!CUSTOMER_ID_RX.test(plainCode(customerId))) { setError('The customer ID needs 6 to 24 letters and numbers. You can use "-" between them.'); return; }
     setBusy(true); setError('');
-    const r = await createCustomerId(name.trim());
+    const r = await createCustomerId(customerId, name.trim());
     setBusy(false);
     if (!r.ok) { setError(r.error); return; }
     setMade(r.customer);
@@ -102,10 +105,16 @@ function CreateDialog({ onClose, onCreated }) {
             <input id="cust-name" className="form-input" value={name} maxLength={80} autoFocus autoComplete="off" required
               placeholder="Ravi Stores" onChange={(e) => setName(e.target.value)} />
           </div>
+          <div className="form-group">
+            <label className="form-label" htmlFor="cust-id">Customer ID</label>
+            <input id="cust-id" className="form-input" value={customerId} maxLength={24} autoComplete="off" autoCapitalize="characters" spellCheck={false} required
+              placeholder="RAVI-4827" style={{ fontFamily: 'var(--font-mono)' }} onChange={(e) => setCustomerId(e.target.value.toUpperCase())} />
+            <span className="form-hint">6 to 24 letters and numbers, “-” is allowed. Make it hard to guess: avoid 000001, 000002 and so on.</span>
+          </div>
           {error && <div className="alert alert-danger" role="alert"><AlertTriangle size={14} className="alert-icon" /><span>{error}</span></div>}
           <div className="modal-footer">
             <button type="button" className="btn btn-secondary" onClick={onClose} disabled={busy}>Cancel</button>
-            <button type="submit" className="btn btn-primary" disabled={busy || !name.trim()}>
+            <button type="submit" className="btn btn-primary" disabled={busy || !name.trim() || !customerId.trim()}>
               {busy ? <Loader2 size={14} className="admin-spin" /> : <Plus size={14} />} Create ID
             </button>
           </div>

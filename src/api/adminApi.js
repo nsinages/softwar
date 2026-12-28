@@ -21,7 +21,7 @@ async function call(method, action, body) {
 }
 
 export const getOverview = () => call('get', 'overview');
-export const createCustomerId = (name) => call('post', 'create-id', { name });
+export const createCustomerId = (customerId, name) => call('post', 'create-id', { customerId, name });
 export const cancelCustomerId = (id) => call('post', 'cancel-id', { id });
 export const setCustomersActive = (userIds, active) => call('post', 'set-status', { userIds, active });
 export const resetCustomerLogin = (userId) => call('post', 'reset-login', { userId });

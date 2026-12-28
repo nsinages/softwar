@@ -68,7 +68,7 @@ export const showCustomerId = (password) => post('show-customer-id', { password 
 
 export const PASSWORD_MIN = 10;
 export const ADMIN_PASSWORD_MIN = 14;
-/** "NS-XXXX-XXXX", typed with or without dashes, spaces or "NS" */
-export const CUSTOMER_ID_RX = /^(NS)?[A-HJ-NP-Z2-9]{8}$/;
+/** A customer ID after plainCode(): spaces, dashes and small letters do not matter */
+export const CUSTOMER_ID_RX = /^[A-Z0-9]{6,24}$/;
 export const plainCode = (v) => String(v).toUpperCase().replace(/[\s-]/g, '');
 export const USERNAME_RX = /^[a-z0-9](?:[a-z0-9._-]{1,30})[a-z0-9]$/;
