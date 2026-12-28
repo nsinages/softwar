@@ -13,6 +13,7 @@
     "discovery": "node discovery/server.js",
     "admin": "node scripts/nsignage-admin.mjs",
     "db:setup": "node scripts/supabase-setup.mjs",
+    "db:migrate": "node scripts/db-migrate.mjs",
     "db:verify": "node scripts/db-verify.mjs",
     "upload:keygen": "node scripts/upload-keygen.mjs"
   },

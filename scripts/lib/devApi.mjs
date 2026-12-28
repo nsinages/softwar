@@ -12,7 +12,7 @@ import { devClientIp } from './devClientIp.mjs';
 
 export { loadEnvFile } from './env.mjs';
 
-const ROUTES = ['auth', 'devices', 'device', 'find', 'transfer', 'health', 'pi/sync', 'pi/pairing', 'pi/receiver', 'cron/cleanup'];
+const ROUTES = ['auth', 'admin', 'devices', 'device', 'find', 'transfer', 'health', 'pi/sync', 'pi/pairing', 'pi/receiver', 'cron/cleanup'];
 
 /** Connect-style middleware: /api/<route> → api/<route>.js default export. */
 export function apiMiddleware(root) {
