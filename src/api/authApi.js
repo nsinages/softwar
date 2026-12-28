@@ -16,13 +16,13 @@ function message(error, fallback) {
   return fallback;
 }
 
-/** Is self-registration open? ('open' | 'closed'; accounts are then created by staff) */
+/** Can people sign up? 'customer-id' (with an ID from N-Signage) or 'closed' (accounts are created by staff) */
 export async function getAuthConfig() {
   try {
     const res = await axios.get('/api/auth?action=config', { timeout: 15000 });
-    return { registration: res.data.registration === 'closed' ? 'closed' : 'open' };
+    return { registration: res.data.registration === 'closed' ? 'closed' : 'customer-id' };
   } catch {
-    return { registration: 'open' };
+    return { registration: 'customer-id' };
   }
 }
 
@@ -47,8 +47,8 @@ async function post(action, body, fallback) {
 }
 
 export const login = (username, password, remember = true) => post('login', { username, password, remember }, 'Login failed.');
-export const register = (username, password, displayName) =>
-  post('register', { username, password, displayName }, 'Could not create the account.');
+export const register = (customerId, username, password, displayName) =>
+  post('register', { customerId, username, password, displayName }, 'Could not create the account.');
 export const logout = () => post('logout', {}, 'Logout failed.');
 export const logoutOthers = () => post('logout-others', {}, 'Could not sign out other sessions.');
 export const changePassword = (currentPassword, newPassword) =>
@@ -58,5 +58,17 @@ export const recoverAccount = (username, recoveryKey, newPassword) =>
 export const regenerateRecoveryKey = (password) =>
   post('regenerate-recovery', { password }, 'Could not create a new recovery key.');
 
+/** Forgotten password, step 1 → { ok, resetToken } (valid 10 minutes) */
+export const resetCheck = (username, customerId, displayCount) =>
+  post('reset-check', { username, customerId, displayCount }, 'Could not check your details.');
+/** Forgotten password, step 2 → signed in */
+export const resetFinish = (resetToken, newPassword) =>
+  post('reset-finish', { resetToken, newPassword }, 'Could not change the password.');
+export const showCustomerId = (password) => post('show-customer-id', { password }, 'Could not show your customer ID.');
+
 export const PASSWORD_MIN = 10;
+export const ADMIN_PASSWORD_MIN = 14;
+/** "NS-XXXX-XXXX", typed with or without dashes, spaces or "NS" */
+export const CUSTOMER_ID_RX = /^(NS)?[A-HJ-NP-Z2-9]{8}$/;
+export const plainCode = (v) => String(v).toUpperCase().replace(/[\s-]/g, '');
 export const USERNAME_RX = /^[a-z0-9](?:[a-z0-9._-]{1,30})[a-z0-9]$/;

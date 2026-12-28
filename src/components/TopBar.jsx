@@ -14,7 +14,7 @@ const PAGE_TITLES = {
   '/media': { title: 'Media Library' },
   '/upload': { title: 'Upload Media' },
   '/settings': { title: 'Settings', subtitle: 'System preferences and network configuration' },
-  '/account': { title: 'Account', subtitle: 'Password, sessions, recovery key and preferences' },
+  '/account': { title: 'Account', subtitle: 'Password, customer ID, sessions and preferences' },
 };
 
 export default function TopBar({

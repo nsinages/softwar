@@ -54,14 +54,25 @@ Then revert the faulty commit on `main`.
 npm run admin          # accounts and displays; lists its commands
 npm run db:verify      # read-only database check
 npm run upload:keygen  # new NSIGNAGE_TICKET_KEY
+npm run db:migrate -- <file>   # applies one new migration, password unchanged
 npm run db:setup       # applies the migrations AND changes the database password
 ```
 
 After `npm run db:setup`, update `DATABASE_URL` in Vercel and redeploy, or the live website loses its database.
 
-### Customer lost both password and recovery key
+### Accounts and the admin dashboard
+
+- Create an admin (staff computer only): `npm run admin -- create-admin <username>`. It prints a one-time
+  key. On the website: **Forgot password?** → **I have a one-time key** → choose a password (14+ characters).
+- Admins use the normal login page; `/admin` opens. There they create customer IDs, see customers and
+  displays, disable accounts and reset logins.
+- A customer creates one account at `/register` with the customer ID. The ID is permanent.
+- Forgotten password: username + customer ID + number of displays. 3 tries in 24 hours. The number is easy
+  to guess, so treat the customer ID as private: never print it on invoices or post it in group chats.
+
+### Customer cannot reset the password with the customer ID
 
 1. Verify them offline with at least two of: order number, device ID shown on the display,
    business details, call-back to the phone number on file.
-2. Run `npm run admin -- reset-recovery <username>`. This signs them out everywhere.
-3. Give them the new key by phone or in person. They use **Forgot password?** to set a new password.
+2. Admin dashboard → **Reset login** (or `npm run admin -- reset-recovery <username>`). This signs them out everywhere.
+3. Give them the one-time key by phone or in person. They use **Forgot password?** → **I have a one-time key**.

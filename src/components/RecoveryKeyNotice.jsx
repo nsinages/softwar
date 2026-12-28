@@ -18,7 +18,7 @@ export default function RecoveryKeyNotice({ recoveryKey, username, onDone, doneL
   }
 
   function download() {
-    const text = `N-Signage account recovery key\n\nUsername: ${username}\nRecovery key: ${recoveryKey}\n\nUse it on the login page ("Forgot password?") to set a new password.\nKeep it private. It can be used once; a new key is shown after each use.\n`;
+    const text = `N-Signage account recovery key\n\nUsername: ${username}\nRecovery key: ${recoveryKey}\n\nUse it on the login page ("Forgot password?", then "I have a one-time key") to set a new password.\nKeep it private. It can be used once; a new key is shown after each use.\n`;
     const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
     const a = document.createElement('a');
     a.href = url;
@@ -34,8 +34,7 @@ export default function RecoveryKeyNotice({ recoveryKey, username, onDone, doneL
         <div>
           <div style={{ fontWeight: 'var(--weight-semibold)', color: 'var(--text-primary)' }}>Save your recovery key</div>
           <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', lineHeight: 1.5, marginTop: 4 }}>
-            If you forget your password, this key lets you set a new one. N-Signage does not use email, so
-            this key is the only way to recover your account yourself. It is shown <strong>only now</strong>.
+            If you forget your password, this key lets you set a new one. It is shown <strong>only now</strong>.
           </p>
         </div>
       </div>

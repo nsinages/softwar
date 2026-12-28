@@ -5,6 +5,7 @@
 // Needs DATABASE_URL (the nsignage_api pooler connection). Get it once with:
 //   DATABASE_URL comes from .env (git-ignored)
 // then:
+//   npm run admin -- create-admin <username>     an admin for the website's admin dashboard
 //   npm run admin -- create-customer <username> ["Display name"]   (when NSIGNAGE_REGISTRATION=closed)
 //   npm run admin -- account <username>
 //   npm run admin -- reset-recovery <username>   new recovery key + sign out everywhere
@@ -24,7 +25,7 @@ loadEnvFile();
 
 const { asSystem, closeDb } = await import('../api/_lib/db.js');
 const { revokeSessions, releaseDevice } = await import('../api/_lib/auth.js');
-const { newRecoveryKey, hashRecoveryKey, normalizeUsername, validateUsername, hashPassword } = await import('../api/_lib/password.js');
+const { newRecoveryKey, hashRecoveryKey, normalizeUsername, validateUsername, hashPassword, ADMIN_PASSWORD_MIN, USERNAME_RX } = await import('../api/_lib/password.js');
 const crypto = await import('node:crypto');
 
 const DEVICE_ID_RX = /^[a-f0-9]{16}$/;
@@ -44,6 +45,32 @@ const event = (t, name, userId, detail, deviceId = null) =>
 
 try {
   switch (cmd) {
+    case 'create-admin': {
+      const username = normalizeUsername(arg);
+      // reserved names such as "admin" are fine here: no customer can have registered them
+      if (!USERNAME_RX.test(username)) throw new Fail('Use 3–32 characters: letters, numbers, ".", "_" or "-".');
+      const key = newRecoveryKey();
+      const unusable = await hashPassword(crypto.randomBytes(48).toString('base64url')); // replaced with the key below
+      const u = await asSystem(async (t) => {
+        // Only a NEW name: an existing account may belong to a customer (or to a bot that took "admin")
+        const [row] = await t`insert into nsignage.users (username, role, password_hash, recovery_hash, recovery_created_at)
+                              values (${username}, 'admin', ${unusable}, ${hashRecoveryKey(key)}, now())
+                              on conflict (username) do nothing returning id, username`;
+        if (!row) throw new Fail(`The username "${username}" is already taken. Choose another name for the admin.`);
+        await event(t, 'staff-create-admin', row.id, {});
+        return row;
+      });
+      audit('create-admin', { user: u.id, username: u.username });
+      log(`Admin "${u.username}" created.
+
+One-time key (shown only now):
+
+  ${key}
+
+Open the website → "Forgot password?" → "I have a one-time key" → enter the username and this key →
+choose a password of at least ${ADMIN_PASSWORD_MIN} characters. The admin dashboard then opens.`);
+      break;
+    }
     case 'create-customer': {
       const username = normalizeUsername(arg);
       try { validateUsername(username); } catch (e) { throw new Fail(e.message); }
@@ -56,25 +83,28 @@ try {
                               on conflict (username) do nothing returning id, username`;
         if (!row) throw new Fail(`The username "${username}" is already taken`);
         await event(t, 'staff-create-customer', row.id, {});
-        return row;
+        await t`select nsignage.assign_missing_customer_ids()`;
+        const [c] = await t`select code from nsignage.customer_ids where user_id = ${row.id}`;
+        return { ...row, customerId: c.code };
       });
       audit('create-customer', { user: u.id, username: u.username });
-      log(`Account "${u.username}" created.
+      log(`Account "${u.username}" created. Customer ID: ${u.customerId}
 
 Give the customer this one-time key (by phone or in person):
 
   ${key}
 `);
-      log('They open the website → "Forgot password?" → enter the username and this key → choose their own password.');
+      log('They open the website → "Forgot password?" → "I have a one-time key" → enter the username and this key → choose their own password.');
       break;
     }
     case 'account': {
       const info = await asSystem(async (t) => {
         const u = await findUser(t);
         const devices = (await t`select id, nickname from nsignage.devices where owner_id = ${u.id}`).map((d) => `${d.id} (${d.nickname || '—'})`);
+        const [c] = await t`select code from nsignage.customer_ids where user_id = ${u.id}`;
         const [{ n }] = await t`select count(*)::int as n from nsignage.user_sessions where user_id = ${u.id} and expires_at > now()`;
         return {
-          id: u.id, username: u.username, displayName: u.display_name, disabled: u.disabled,
+          id: u.id, username: u.username, role: u.role, customerId: c?.code || null, displayName: u.display_name, disabled: u.disabled,
           createdAt: u.created_at.toISOString(), passwordChangedAt: u.password_changed_at.toISOString(),
           devices, activeSessions: n,
         };
@@ -143,7 +173,7 @@ Give the customer this one-time key (by phone or in person):
       break;
     }
     default:
-      log('Usage: npm run admin -- <create-customer|account|reset-recovery|revoke-sessions|disable|enable|device|unlink-device> <username|deviceId>');
+      log('Usage: npm run admin -- <create-admin|create-customer|account|reset-recovery|revoke-sessions|disable|enable|device|unlink-device> <username|deviceId>');
       process.exitCode = cmd ? 1 : 0;
   }
 } catch (err) {

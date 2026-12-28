@@ -1,10 +1,11 @@
 // =============================================
-// N Signage — Account settings (hosted website): password, sessions, recovery key
+// N Signage — Account settings (hosted website): password, customer ID, sessions, recovery key
 // =============================================
 import React, { useState } from 'react';
-import { UserRound, Check, AlertTriangle, Loader2, LogOut, KeyRound } from 'lucide-react';
-import { changePassword, logoutOthers, regenerateRecoveryKey, PASSWORD_MIN } from '../api/authApi';
+import { UserRound, Check, AlertTriangle, Loader2, LogOut, KeyRound, Eye } from 'lucide-react';
+import { changePassword, logoutOthers, regenerateRecoveryKey, showCustomerId, PASSWORD_MIN, ADMIN_PASSWORD_MIN } from '../api/authApi';
 import RecoveryKeyNotice from './RecoveryKeyNotice';
+import CopyButton from './CopyButton';
 
 function Msg({ msg }) {
   if (!msg) return null;
@@ -16,7 +17,55 @@ function Msg({ msg }) {
   );
 }
 
+/** The customer's own ID, shown after typing the password (it can be used to reset the password). */
+function CustomerIdSection({ username }) {
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [customerId, setCustomerId] = useState('');
+
+  async function submit(e) {
+    e.preventDefault();
+    setError('');
+    setBusy(true);
+    const r = await showCustomerId(password);
+    setBusy(false);
+    setPassword('');
+    if (r.ok) setCustomerId(r.customerId); else setError(r.error);
+  }
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
+      <div className="section-label" style={{ margin: 0 }}>Customer ID</div>
+      <span className="form-hint">You need it if you forget your password. Keep it private.</span>
+      {customerId ? (
+        <>
+          <div className="recovery-key">{customerId}</div>
+          <div style={{ display: 'flex', gap: 'var(--space-2)' }}>
+            <CopyButton text={customerId} />
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setCustomerId('')}>Hide</button>
+          </div>
+        </>
+      ) : (
+        <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
+          <input type="text" autoComplete="username" value={username || ''} readOnly hidden />
+          <input className="form-input" type="password" placeholder="Your password" autoComplete="current-password"
+            value={password} maxLength={128} onChange={(e) => setPassword(e.target.value)} aria-label="Password to show the customer ID" />
+          <Msg msg={error && { ok: false, text: error }} />
+          <div>
+            <button type="submit" className="btn btn-secondary btn-sm" disabled={busy || !password}>
+              {busy ? <Loader2 size={13} style={{ animation: 'spin 0.8s linear infinite' }} /> : <Eye size={13} />} Show my customer ID
+            </button>
+          </div>
+        </form>
+      )}
+    </div>
+  );
+}
+
 export default function AccountSettings({ user }) {
+  const isAdmin = user?.role === 'admin';
+  const minLength = isAdmin ? ADMIN_PASSWORD_MIN : PASSWORD_MIN;
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
   const [repeat, setRepeat] = useState('');
@@ -32,7 +81,7 @@ export default function AccountSettings({ user }) {
   async function submitPassword(e) {
     e.preventDefault();
     setPwMsg(null);
-    if (next.length < PASSWORD_MIN) { setPwMsg({ ok: false, text: `The new password must be at least ${PASSWORD_MIN} characters.` }); return; }
+    if (next.length < minLength) { setPwMsg({ ok: false, text: `The new password must be at least ${minLength} characters.` }); return; }
     if (next !== repeat) { setPwMsg({ ok: false, text: 'The two new passwords do not match.' }); return; }
     setPwBusy(true);
     const r = await changePassword(current, next);
@@ -85,7 +134,7 @@ export default function AccountSettings({ user }) {
           <input type="text" autoComplete="username" value={user?.username || ''} readOnly hidden />
           <input className="form-input" type="password" placeholder="Current password" autoComplete="current-password"
             value={current} maxLength={128} onChange={(e) => setCurrent(e.target.value)} aria-label="Current password" />
-          <input className="form-input" type="password" placeholder={`New password (at least ${PASSWORD_MIN} characters)`} autoComplete="new-password"
+          <input className="form-input" type="password" placeholder={`New password (at least ${minLength} characters)`} autoComplete="new-password"
             value={next} maxLength={128} onChange={(e) => setNext(e.target.value)} aria-label="New password" />
           <input className="form-input" type="password" placeholder="Repeat new password" autoComplete="new-password"
             value={repeat} maxLength={128} onChange={(e) => setRepeat(e.target.value)} aria-label="Repeat new password" />
@@ -97,6 +146,8 @@ export default function AccountSettings({ user }) {
             </button>
           </div>
         </form>
+
+        {!isAdmin && <CustomerIdSection username={user?.username} />}
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
           <div className="section-label" style={{ margin: 0 }}>Sessions</div>
@@ -116,8 +167,8 @@ export default function AccountSettings({ user }) {
           ) : (
             <form onSubmit={submitKey} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
               <span className="form-hint">
-                The recovery key resets your password if you forget it{keyDate ? ` (current key created ${keyDate})` : ''}.
-                Lost it? Create a new one. The old key stops working.
+                {isAdmin ? 'This key is the only way to reset your own password if you forget it' : 'A second way to reset your password if you forget it'}{keyDate ? ` (current key created ${keyDate})` : ''}.
+                {keyDate ? 'Lost it? Create a new one. The old key stops working.' : 'Create one and keep it somewhere safe.'}
               </span>
               <input type="text" autoComplete="username" value={user?.username || ''} readOnly hidden />
               <input className="form-input" type="password" placeholder="Your password" autoComplete="current-password"

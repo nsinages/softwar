@@ -22,6 +22,8 @@ const MAXMEM = 256 * 1024 * 1024;
 
 export const PASSWORD_MIN = 10;
 export const PASSWORD_MAX = 128;
+/** Admins can manage every customer account, so their passwords must be longer. */
+export const ADMIN_PASSWORD_MIN = 14;
 
 // Usernames: 3–32 chars, lowercase letters, digits, ".", "_" and "-",
 // starting and ending with a letter or digit. Stored lowercase.
@@ -49,9 +51,10 @@ export function validateUsername(username) {
   if (RESERVED.has(username)) throw httpError(400, 'This username is reserved. Please choose another.', 'bad-username');
 }
 
-export function validatePassword(password, username = '') {
-  if (typeof password !== 'string' || password.length < PASSWORD_MIN) {
-    throw httpError(400, `Password must be at least ${PASSWORD_MIN} characters.`, 'weak-password');
+export function validatePassword(password, username = '', role = 'customer') {
+  const min = role === 'admin' ? ADMIN_PASSWORD_MIN : PASSWORD_MIN;
+  if (typeof password !== 'string' || password.length < min) {
+    throw httpError(400, `${role === 'admin' ? 'An admin password' : 'Password'} must be at least ${min} characters.`, 'weak-password');
   }
   if (password.length > PASSWORD_MAX) throw httpError(400, `Password must be at most ${PASSWORD_MAX} characters.`, 'weak-password');
   const lower = password.toLowerCase();
@@ -120,6 +123,14 @@ export function normalizeCode(raw) {
 
 export function hashRecoveryKey(key) {
   return crypto.createHash('sha256').update(`ns-recovery:${normalizeCode(key)}`).digest('hex');
+}
+
+// ---- Customer IDs -------------------------------------------------------------
+
+/** What a customer typed → "NS-XXXX-XXXX", or null when it cannot be a customer ID. */
+export function normalizeCustomerId(raw) {
+  const m = /^(?:NS)?([A-HJ-NP-Z2-9]{4})([A-HJ-NP-Z2-9]{4})$/.exec(normalizeCode(raw).slice(0, 40));
+  return m ? `NS-${m[1]}-${m[2]}` : null;
 }
 
 export { randomBase32 };

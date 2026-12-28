@@ -16,10 +16,16 @@ const AuthContext = createContext(null);
 export function AuthProvider({ children }) {
   // state: checking | in | out | error
   const [state, setState] = useState({ status: 'checking', user: null, error: '', loadError: '', notice: '' });
-  const [registration, setRegistration] = useState('open');
+  const [registration, setRegistration] = useState('customer-id');
 
   /** Logged in: load this account's devices, then show the app. */
   const enter = useCallback(async (user) => {
+    if (user?.role === 'admin') { // admins have no displays
+      setHealthAccount('');
+      replaceDevices([]);
+      setState({ status: 'in', user, error: '', loadError: '', notice: '' });
+      return;
+    }
     setHealthAccount(user?.id); // display health is cached in localStorage per account
     const res = await syncCloudDevices();
     if (!res.ok) replaceDevices([]); // never show a stale or previous user's list

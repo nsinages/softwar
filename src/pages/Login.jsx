@@ -1,8 +1,9 @@
 // =============================================
 // N Signage — Customer authentication pages (hosted website)
 //   /  and /login     Sign in with username + password
-//   /register         Create an account (no email) — only when self-registration is open
-//   /forgot-password  Reset the password with the recovery key
+//   /register         Create an account with the customer ID received from N-Signage (no email)
+//   /forgot-password  New password: username + customer ID + number of displays, or a one-time key
+// Admins sign in here too; the app then opens the admin dashboard.
 // Split layout: navy brand panel (left) + sign-in panel (right); stacked on phones.
 // =============================================
 import React, { useState } from 'react';
@@ -11,16 +12,21 @@ import {
   LogIn, UserPlus, KeyRound, Loader2, AlertTriangle, Eye, EyeOff, CheckCircle2, Info,
   MonitorPlay, Wifi, ShieldCheck, UploadCloud,
 } from 'lucide-react';
-import { login, register, recoverAccount, PASSWORD_MIN, USERNAME_RX } from '../api/authApi';
+import {
+  login, register, recoverAccount, resetCheck, resetFinish, plainCode, PASSWORD_MIN, USERNAME_RX, CUSTOMER_ID_RX,
+} from '../api/authApi';
 import { useAuth } from '../auth/AuthContext';
 import { safeNext } from '../utils/safeNext';
 import RecoveryKeyNotice from '../components/RecoveryKeyNotice';
+import CopyButton from '../components/CopyButton';
 import logo from '../assets/logo.png';
 
 const TITLES = {
   login: ['Welcome back', 'Sign in to manage your N-Signage displays.'],
-  register: ['Create your account', 'Choose a username and password. No email address is needed.'],
-  recover: ['Reset your password', 'Enter your username and the recovery key you saved when the account was created.'],
+  register: ['Create your account', 'Enter the customer ID you received from N-Signage, then choose a username and password.'],
+  check: ['Forgot your password?', 'Answer these questions to choose a new password.'],
+  newpw: ['Choose a new password', 'Your details are correct. You will be signed out on every other phone and computer.'],
+  key: ['Reset with a one-time key', 'Enter your username and the key: a recovery key you saved, or the one N-Signage gave you.'],
 };
 
 function BrandPanel() {
@@ -48,7 +54,7 @@ function BrandPanel() {
       <ul className="auth-brand-points">
         <li><Wifi size={15} /> Add a display on the same Wi-Fi or with its pairing code</li>
         <li><UploadCloud size={15} /> Upload media from your phone or computer</li>
-        <li><ShieldCheck size={15} /> Private to your account, no email needed</li>
+        <li><ShieldCheck size={15} /> Private accounts, only for N-Signage customers</li>
       </ul>
     </aside>
   );
@@ -65,24 +71,37 @@ export default function AuthPage({ mode }) {
   const [confirm, setConfirm] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [recoveryKey, setRecoveryKey] = useState('');
+  const [customerId, setCustomerId] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get('id')?.slice(0, 20) || ''); // invite link
+  const [displayCount, setDisplayCount] = useState('');
+  const [useKey, setUseKey] = useState(false);
+  const [resetToken, setResetToken] = useState('');
   const [remember, setRemember] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [fieldErrors, setFieldErrors] = useState({});
-  const [newKey, setNewKey] = useState(null); // { key, user } shown once after register / recover
+  const [newKey, setNewKey] = useState(null); // { key, user } shown once after a reset with a key
+  const [created, setCreated] = useState(null); // { customerId, user } after sign-up
+  // Which form is on screen
+  const view = mode !== 'recover' ? mode : useKey ? 'key' : resetToken ? 'newpw' : 'check';
 
   const notice = params.get('expired') ? 'Your session ended. Please sign in again.' : auth?.notice;
 
   function validate() {
     const errs = {};
     const u = username.trim().toLowerCase();
-    if (!u) errs.username = 'Enter your username.';
-    else if (mode !== 'login' && !USERNAME_RX.test(u)) errs.username = '3–32 characters: letters, numbers, ".", "_" or "-", starting and ending with a letter or number.';
+    if (view === 'newpw') { /* username was checked in step 1 */ }
+    else if (!u) errs.username = 'Enter your username.';
+    else if (view !== 'login' && !USERNAME_RX.test(u)) errs.username = '3–32 characters: letters, numbers, ".", "_" or "-", starting and ending with a letter or number.';
+    if ((view === 'register' || view === 'check') && !CUSTOMER_ID_RX.test(plainCode(customerId))) errs.customerId = 'It looks like NS-7K4P-9XQ2.';
+    if (view === 'check') {
+      if (!/^\d{1,4}$/.test(displayCount.trim())) errs.displayCount = 'Enter a number.';
+      return errs;
+    }
     if (!password) errs.password = mode === 'recover' ? 'Choose a new password.' : 'Enter your password.';
     else if (mode !== 'login' && password.length < PASSWORD_MIN) errs.password = `At least ${PASSWORD_MIN} characters.`;
     if (mode !== 'login' && password && password !== confirm) errs.confirm = 'The two passwords do not match.';
-    if (mode === 'recover' && recoveryKey.replace(/[\s-]/g, '').length !== 20) errs.recoveryKey = 'The recovery key has 20 letters and numbers.';
+    if (view === 'key' && recoveryKey.replace(/[\s-]/g, '').length !== 20) errs.recoveryKey = 'The key has 20 letters and numbers.';
     return errs;
   }
 
@@ -100,39 +119,67 @@ export default function AuthPage({ mode }) {
     setError('');
     setBusy(true);
     const u = username.trim();
-    const res = mode === 'login'
-      ? await login(u, password, remember)
-      : mode === 'register'
-        ? await register(u, password, displayName.trim())
-        : await recoverAccount(u, recoveryKey, password);
+    const send = {
+      login: () => login(u, password, remember),
+      register: () => register(customerId, u, password, displayName.trim()),
+      check: () => resetCheck(u, customerId, displayCount.trim()),
+      newpw: () => resetFinish(resetToken, password),
+      key: () => recoverAccount(u, recoveryKey, password),
+    };
+    const res = await send[view]();
     setBusy(false);
-    if (!res.ok) { setError(res.error); return; }
+    if (!res.ok) {
+      setError(res.error);
+      if (res.reason === 'reset-expired') { setResetToken(''); setPassword(''); setConfirm(''); }
+      return;
+    }
+    if (view === 'check') { setResetToken(res.resetToken); return; }
     setPassword('');
     setConfirm('');
-    if (res.recoveryKey) setNewKey({ key: res.recoveryKey, user: res.user });
+    if (view === 'register') setCreated({ customerId: res.customerId, user: res.user });
+    else if (res.recoveryKey) setNewKey({ key: res.recoveryKey, user: res.user });
     else await finish(res.user);
   }
 
   const fieldError = (name) => fieldErrors[name] && <span className="form-error" id={`${name}-err`}>{fieldErrors[name]}</span>;
-  const [title, subtitle] = TITLES[mode];
+  const [title, subtitle] = TITLES[view];
   const pwType = showPassword ? 'text' : 'password';
 
+  const customerIdField = (
+    <div className="form-group">
+      <label className="form-label" htmlFor="auth-customer-id">Customer ID</label>
+      <input id="auth-customer-id" className="form-input auth-input" required value={customerId} maxLength={20} placeholder="NS-XXXX-XXXX"
+        autoComplete="off" autoCapitalize="characters" autoCorrect="off" spellCheck={false} style={{ fontFamily: 'var(--font-mono)' }}
+        autoFocus={view === 'register' && !customerId} aria-invalid={Boolean(fieldErrors.customerId)}
+        aria-describedby={fieldErrors.customerId ? 'customerId-err' : undefined} onChange={(e) => setCustomerId(e.target.value)} />
+      {fieldError('customerId')}
+      {view === 'register' && !fieldErrors.customerId && <span className="form-hint">You get this ID from N-Signage. No ID yet? Contact us.</span>}
+    </div>
+  );
+
   let panel;
-  if (newKey) {
+  if (created) {
     panel = (
       <div className="auth-form">
-        {mode === 'register' && (
-          <div className="alert alert-success" style={{ fontSize: 'var(--text-xs)' }}>
-            <CheckCircle2 size={14} className="alert-icon" />
-            <span>Your account <strong>{newKey.user.username}</strong> was created.</span>
-          </div>
-        )}
-        {mode === 'recover' && (
-          <div className="alert alert-success" style={{ fontSize: 'var(--text-xs)' }}>
-            <CheckCircle2 size={14} className="alert-icon" />
-            <span>Your password was changed and all other sessions were signed out. Your old recovery key no longer works.</span>
-          </div>
-        )}
+        <div>
+          <h1 className="auth-title">Your account is ready</h1>
+          <p className="auth-subtitle">Username: <strong>{created.user.username}</strong></p>
+        </div>
+        <div className="recovery-key" aria-label="Customer ID">{created.customerId}</div>
+        <p className="auth-subtitle" style={{ margin: 0 }}>
+          Keep this customer ID private and safe. If you forget your password, you need it to choose a new one.
+        </p>
+        <CopyButton text={created.customerId} label="Copy customer ID" className="btn btn-secondary" />
+        <button type="button" className="btn btn-primary btn-lg auth-submit" onClick={() => finish(created.user)}>Go to my dashboard</button>
+      </div>
+    );
+  } else if (newKey) {
+    panel = (
+      <div className="auth-form">
+        <div className="alert alert-success" style={{ fontSize: 'var(--text-xs)' }}>
+          <CheckCircle2 size={14} className="alert-icon" />
+          <span>Your password was changed and all other sessions were signed out. The key you used no longer works.</span>
+        </div>
         <RecoveryKeyNotice recoveryKey={newKey.key} username={newKey.user.username}
           doneLabel="I have saved it, go to my dashboard" onDone={() => finish(newKey.user)} />
       </div>
@@ -141,7 +188,7 @@ export default function AuthPage({ mode }) {
     panel = (
       <div className="auth-form">
         <h1 className="auth-title" id="auth-title">Accounts are created by N-Signage</h1>
-        <p className="auth-subtitle">Please contact N-Signage support to get your username. You will receive a one-time key to choose your own password.</p>
+        <p className="auth-subtitle">Please contact N-Signage to get your username and a one-time key to choose your own password.</p>
         <Link className="btn btn-primary btn-lg auth-submit" to="/login"><LogIn size={16} /> Back to sign in</Link>
       </div>
     );
@@ -149,6 +196,7 @@ export default function AuthPage({ mode }) {
     panel = (
       <form className="auth-form" onSubmit={submit} noValidate aria-labelledby="auth-title">
         <div>
+          {(view === 'check' || view === 'newpw') && <p className="auth-steps">Step {view === 'check' ? 1 : 2} of 2</p>}
           <h1 className="auth-title" id="auth-title">{title}</h1>
           <p className="auth-subtitle">{subtitle}</p>
         </div>
@@ -159,15 +207,32 @@ export default function AuthPage({ mode }) {
           </div>
         )}
 
+        {view === 'register' && customerIdField}
+
+        {view === 'newpw' ? <input type="text" autoComplete="username" value={username} readOnly hidden /> : (
         <div className="form-group">
           <label className="form-label" htmlFor="auth-username">Username</label>
           <input id="auth-username" className="form-input auth-input" required value={username} maxLength={32}
-            autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} autoFocus
+            autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} autoFocus={view !== 'register' || Boolean(customerId)}
             aria-invalid={Boolean(fieldErrors.username)} aria-describedby={fieldErrors.username ? 'username-err' : undefined}
             onChange={(e) => setUsername(e.target.value)} />
           {fieldError('username')}
           {mode === 'register' && !fieldErrors.username && <span className="form-hint">3–32 characters: letters, numbers, ".", "_" or "-". Not case-sensitive.</span>}
         </div>
+        )}
+
+        {view === 'check' && (
+          <>
+            {customerIdField}
+            <div className="form-group">
+              <label className="form-label" htmlFor="auth-count">How many displays are registered in your account?</label>
+              <input id="auth-count" className="form-input auth-input" required inputMode="numeric" value={displayCount} maxLength={4}
+                autoComplete="off" aria-invalid={Boolean(fieldErrors.displayCount)} onChange={(e) => setDisplayCount(e.target.value)} />
+              {fieldError('displayCount')}
+              {!fieldErrors.displayCount && <span className="form-hint">Count every display on your Devices page. You have 3 tries in 24 hours. Not sure, or no displays yet? Contact N-Signage.</span>}
+            </div>
+          </>
+        )}
 
         {mode === 'register' && (
           <div className="form-group">
@@ -177,18 +242,19 @@ export default function AuthPage({ mode }) {
           </div>
         )}
 
-        {mode === 'recover' && (
+        {view === 'key' && (
           <div className="form-group">
-            <label className="form-label" htmlFor="auth-recovery">Recovery key</label>
+            <label className="form-label" htmlFor="auth-recovery">One-time key or recovery key</label>
             <input id="auth-recovery" className="form-input auth-input" required value={recoveryKey} maxLength={40}
               placeholder="XXXX-XXXX-XXXX-XXXX-XXXX" autoComplete="off" autoCapitalize="characters" spellCheck={false}
               aria-invalid={Boolean(fieldErrors.recoveryKey)} style={{ fontFamily: 'var(--font-mono)' }}
               onChange={(e) => setRecoveryKey(e.target.value)} />
             {fieldError('recoveryKey')}
-            {!fieldErrors.recoveryKey && <span className="form-hint">Lost your recovery key too? Contact N-Signage support to verify your account and get a new key.</span>}
+            {!fieldErrors.recoveryKey && <span className="form-hint">No key? Use your customer ID instead, or contact N-Signage.</span>}
           </div>
         )}
 
+        {view !== 'check' && (
         <div className="form-group">
           <div className="auth-label-row">
             <label className="form-label" htmlFor="auth-password">{mode === 'recover' ? 'New password' : 'Password'}</label>
@@ -214,8 +280,9 @@ export default function AuthPage({ mode }) {
             </ul>
           )}
         </div>
+        )}
 
-        {mode !== 'login' && (
+        {view !== 'login' && view !== 'check' && (
           <div className="form-group">
             <label className="form-label" htmlFor="auth-confirm">Confirm password</label>
             <input id="auth-confirm" className="form-input auth-input" type={pwType} required value={confirm} maxLength={128}
@@ -241,15 +308,22 @@ export default function AuthPage({ mode }) {
         <button type="submit" className="btn btn-primary btn-lg auth-submit" disabled={busy}>
           {busy ? <Loader2 size={16} style={{ animation: 'spin 0.8s linear infinite' }} />
             : mode === 'login' ? <LogIn size={16} /> : mode === 'register' ? <UserPlus size={16} /> : <KeyRound size={16} />}
-          {busy ? 'Please wait…' : mode === 'login' ? 'Sign in' : mode === 'register' ? 'Create account' : 'Set new password'}
+          {busy ? 'Please wait…' : mode === 'login' ? 'Sign in' : mode === 'register' ? 'Create account' : view === 'check' ? 'Continue' : 'Set new password'}
         </button>
 
         <div className="auth-switch">
           {mode === 'login' && registrationOpen && (
-            <span>New to N-Signage? <Link to={`/register${params.get('next') ? `?next=${encodeURIComponent(next)}` : ''}`}>Create an account</Link></span>
+            <span>Have a customer ID? <Link to={`/register${params.get('next') ? `?next=${encodeURIComponent(next)}` : ''}`}>Create an account</Link></span>
           )}
           {mode === 'login' && !registrationOpen && <span>Need an account? Contact N-Signage support.</span>}
           {mode === 'register' && <span>Already have an account? <Link to="/login">Sign in</Link></span>}
+          {mode === 'recover' && (
+            <p style={{ marginBottom: 10 }}>
+              <button type="button" className="auth-link-btn" onClick={() => { setUseKey((k) => !k); setResetToken(''); setError(''); setFieldErrors({}); setPassword(''); setConfirm(''); }}>
+                {useKey ? 'Use my customer ID instead' : 'I have a one-time key'}
+              </button>
+            </p>
+          )}
           {mode === 'recover' && <span>Remembered it? <Link to="/login">Back to sign in</Link></span>}
         </div>
       </form>

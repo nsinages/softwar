@@ -4,6 +4,7 @@
 // Hosted website (cloud mode):
 //   public  : /  and /login (sign-in page)  /register  /forgot-password
 //   private : /dashboard  /devices  /media  /upload  /account (/settings)
+//   admins  : same sign-in page, then /admin and /account only
 //   /logout : signs out (server revokes the session) and returns to /login
 //   Opening a private page while logged out → /login?next=<page>.
 //   Data is protected by the server (every /api call checks the session);
@@ -23,6 +24,7 @@ import Media from './pages/Media';
 import Upload from './pages/Upload';
 import Settings from './pages/Settings';
 import AuthPage from './pages/Login';
+import AdminShell from './components/AdminShell';
 import { getDevices, DEVICES_CHANGED_EVENT } from './data/store';
 import { usePiStatus } from './hooks/usePiStatus';
 import { isCloudMode } from './api/cloudApi';
@@ -58,7 +60,7 @@ export default function App() {
   );
 }
 
-const PRIVATE_PATHS = ['/dashboard', '/devices', '/media', '/upload', '/account', '/settings'];
+const PRIVATE_PATHS = ['/dashboard', '/devices', '/media', '/upload', '/account', '/settings', '/admin'];
 const AUTH_PATHS = ['/login', '/register', '/forgot-password', '/recover'];
 
 /** /logout: revoke the session on the server, then show the sign-in page. */
@@ -117,6 +119,8 @@ function CloudRoutes() {
   }
 
   if (location.pathname === '/logout') return <LogoutRoute />;
+  // An admin's screen; the server checks the role again on every admin request
+  if (auth.user.role === 'admin') return <AdminShell user={auth.user} />;
   // Logged in: "/" and the sign-in pages lead into the app
   if (location.pathname === '/') return <Navigate to="/dashboard" replace />;
   if (AUTH_PATHS.includes(location.pathname)) {

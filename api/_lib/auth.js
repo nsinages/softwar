@@ -92,6 +92,7 @@ export function userFromRow(r) {
     id: r.id,
     username: r.username,
     displayName: r.display_name || null,
+    role: r.role === 'admin' ? 'admin' : 'customer',
     passwordHash: r.password_hash,
     recoveryHash: r.recovery_hash || null,
     recoveryKeyCreatedAt: ms(r.recovery_created_at),
@@ -107,6 +108,7 @@ export const userView = (u) => ({
   id: u.id,
   username: u.username,
   displayName: u.displayName || null,
+  role: u.role,
   accountStatus: u.accountStatus || 'active',
   lastLoginAt: u.lastLoginAt || null,
   createdAt: u.createdAt,
@@ -121,7 +123,7 @@ export async function getUserByUsername(t, username) {
 
 // ---- Sessions ----------------------------------------------------------------
 
-/** Create a session inside transaction `t` (system context) and set the cookie. */
+/** Create a session inside transaction `t` (system context) and set the cookie (admins: always remember = false). */
 export async function createSession(t, req, res, userId, { remember = true } = {}) {
   const token = randomToken();
   const ua = String(req.headers['user-agent'] || '').slice(0, 160);
@@ -194,6 +196,22 @@ export async function withCustomer(req, fn) {
     if (!user) throw httpError(401, 'Please log in again.', 'not-logged-in');
     await setContext(t, 'user', { user: user.id });
     return fn(t, { user, sessionHash: hash });
+  });
+}
+
+/**
+ * Authenticate an ADMIN and run `fn(t, { user })` in one transaction in the 'system' context
+ * (an admin works on other people's accounts). The role comes from the database on every request,
+ * so removing it or disabling the admin takes effect at once.
+ */
+export async function withAdmin(req, fn) {
+  const hash = sessionHash(req);
+  if (!hash) throw httpError(401, 'Please log in again.', 'not-logged-in');
+  return withContext('none', {}, async (t) => {
+    const user = await lookupSession(t, hash); // leaves the 'system' context set
+    if (!user) throw httpError(401, 'Please log in again.', 'not-logged-in');
+    if (user.role !== 'admin') throw httpError(403, 'Only N-Signage admins can do this.', 'not-admin');
+    return fn(t, { user });
   });
 }
 

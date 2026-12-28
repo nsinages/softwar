@@ -8,10 +8,10 @@
 export const REQUIRED_TABLES = [
   'users', 'user_sessions', 'devices', 'device_events', 'device_network_sightings', 'claim_nonces',
   'pairing_codes', 'transfers', 'device_commands', 'legacy_browser_sessions', 'legacy_browser_devices',
-  'legacy_relay_copies', 'rate_limits', 'security_events', 'schema_migrations',
+  'legacy_relay_copies', 'rate_limits', 'security_events', 'schema_migrations', 'customer_ids',
 ];
 export const REQUIRED_VIEWS = ['customers', 'customer_sessions', 'customer_devices', 'media_transfers'];
-export const REQUIRED_MIGRATIONS = ['20261106000000_nsignage_init', '20261106000001_customer_devices'];
+export const REQUIRED_MIGRATIONS = ['20261106000000_nsignage_init', '20261106000001_customer_devices', '20261228000000_customer_ids_admin'];
 // indexes asked for: username, device ownership, device UID, last seen, session expiry, transfer lookup
 export const REQUIRED_INDEXES = [
   'users_username_key', 'devices_owner_idx', 'devices_owner_registration_idx', 'devices_uid_idx', 'devices_pkey',
