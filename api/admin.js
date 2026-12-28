@@ -130,6 +130,9 @@ async function resetLogin(t, admin, body) {
                       returning id, username`;
   if (!u) throw httpError(409, 'This account is disabled or does not exist. Reload the page.', 'not-active');
   await revokeSessions(t, u.id);
+  // the admin has checked who this is: "Forgot password?" with the customer ID works again too
+  const [c] = await t`select id from nsignage.customer_ids where user_id = ${u.id}`;
+  if (c) await t`delete from nsignage.rate_limits where bucket = 'reset-customer' and key_hash = ${keyHash(c.id)}`;
   await record(t, 'admin-reset-login', admin, u.id);
   return { key, username: u.username };
 }

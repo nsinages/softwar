@@ -229,7 +229,7 @@ export default function AuthPage({ mode }) {
               <input id="auth-count" className="form-input auth-input" required inputMode="numeric" value={displayCount} maxLength={4}
                 autoComplete="off" aria-invalid={Boolean(fieldErrors.displayCount)} onChange={(e) => setDisplayCount(e.target.value)} />
               {fieldError('displayCount')}
-              {!fieldErrors.displayCount && <span className="form-hint">Count every display on your Devices page. You have 3 tries in 24 hours. Not sure, or no displays yet? Contact N-Signage.</span>}
+              {!fieldErrors.displayCount && <span className="form-hint">Count every display on your Devices page. No displays yet? Enter 0. You have 3 tries in 24 hours. Not sure? Contact N-Signage.</span>}
             </div>
           </>
         )}
