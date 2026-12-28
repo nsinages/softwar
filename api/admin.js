@@ -1,7 +1,7 @@
 // /api/admin?action=<action> — the admin dashboard (accounts with role 'admin' only).
 //
 //   GET  action=overview       → { ok, customers, activity, truncated }
-//   POST action=create-id      { name? }                → { ok, customer }   new customer ID
+//   POST action=create-id      { customerId, name? }    → { ok, customer }   new customer ID, typed by the admin
 //   POST action=cancel-id      { id }                   an ID nobody used yet stops working
 //   POST action=set-status     { userIds, active }      disable (and sign out) or enable customer accounts
 //   POST action=reset-login    { userId }               → { ok, key }  one-time key for "Forgot password?"
@@ -11,7 +11,7 @@
 // Never returned: password hashes, sessions, media names, IP addresses.
 import { send, handleError, httpError, readJsonBody, requireSameOrigin, keyHash, ONLINE_WINDOW_MS } from './_lib/cloud.js';
 import { withAdmin, revokeSessions } from './_lib/auth.js';
-import { newRecoveryKey, hashRecoveryKey } from './_lib/password.js';
+import { newRecoveryKey, hashRecoveryKey, newCustomerId } from './_lib/password.js';
 import { rateLimit, ms } from './_lib/db.js';
 
 const UUID_RX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -83,18 +83,18 @@ async function overview(t) {
 async function createId(t, admin, body) {
   await rateLimit('admin-create-id', keyHash(admin.id), 200, 3600, t);
   const name = typeof body.name === 'string' ? body.name.replace(/\p{Cc}/gu, '').trim().slice(0, 80) : '';
-  // 40 random bits: a clash is very unlikely, but must not fail the request
-  for (let i = 0; i < 5; i += 1) {
-    const [r] = await t`insert into nsignage.customer_ids (code, label, created_by)
-                        values (nsignage.new_customer_code(), ${name || null}, ${admin.id})
-                        on conflict (code) do nothing returning id, code`;
-    if (r) {
-      await record(t, 'admin-create-id', admin, null, { customerId: r.code });
-      const [row] = await listCustomers(t, r.id);
-      return { customer: customerView(row) };
-    }
-  }
-  throw httpError(500, 'Could not create a customer ID. Please try again.');
+  const code = newCustomerId(body.customerId);
+  // Taken, unless it was cancelled before anybody used it: then it may be created again
+  const [r] = await t`insert into nsignage.customer_ids as c (code, label, created_by)
+                      values (${code}, ${name || null}, ${admin.id})
+                      on conflict (replace(code, '-', '')) do update
+                        set code = excluded.code, label = excluded.label, created_by = excluded.created_by, created_at = now(), cancelled_at = null
+                        where c.cancelled_at is not null and c.used_at is null
+                      returning id, code`;
+  if (!r) throw httpError(409, `The customer ID ${code} already exists. Choose another.`, 'id-taken');
+  await record(t, 'admin-create-id', admin, null, { customerId: r.code });
+  const [row] = await listCustomers(t, r.id);
+  return { customer: customerView(row) };
 }
 
 async function cancelId(t, admin, body) {

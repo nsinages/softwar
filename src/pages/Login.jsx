@@ -71,7 +71,7 @@ export default function AuthPage({ mode }) {
   const [confirm, setConfirm] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [recoveryKey, setRecoveryKey] = useState('');
-  const [customerId, setCustomerId] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get('id')?.slice(0, 20) || ''); // invite link
+  const [customerId, setCustomerId] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get('id')?.slice(0, 40) || ''); // invite link
   const [displayCount, setDisplayCount] = useState('');
   const [useKey, setUseKey] = useState(false);
   const [resetToken, setResetToken] = useState('');
@@ -93,7 +93,7 @@ export default function AuthPage({ mode }) {
     if (view === 'newpw') { /* username was checked in step 1 */ }
     else if (!u) errs.username = 'Enter your username.';
     else if (view !== 'login' && !USERNAME_RX.test(u)) errs.username = '3–32 characters: letters, numbers, ".", "_" or "-", starting and ending with a letter or number.';
-    if ((view === 'register' || view === 'check') && !CUSTOMER_ID_RX.test(plainCode(customerId))) errs.customerId = 'It looks like NS-7K4P-9XQ2.';
+    if ((view === 'register' || view === 'check') && !CUSTOMER_ID_RX.test(plainCode(customerId))) errs.customerId = 'Enter the customer ID exactly as you received it from N-Signage.';
     if (view === 'check') {
       if (!/^\d{1,4}$/.test(displayCount.trim())) errs.displayCount = 'Enter a number.';
       return errs;
@@ -148,7 +148,7 @@ export default function AuthPage({ mode }) {
   const customerIdField = (
     <div className="form-group">
       <label className="form-label" htmlFor="auth-customer-id">Customer ID</label>
-      <input id="auth-customer-id" className="form-input auth-input" required value={customerId} maxLength={20} placeholder="NS-XXXX-XXXX"
+      <input id="auth-customer-id" className="form-input auth-input" required value={customerId} maxLength={40}
         autoComplete="off" autoCapitalize="characters" autoCorrect="off" spellCheck={false} style={{ fontFamily: 'var(--font-mono)' }}
         autoFocus={view === 'register' && !customerId} aria-invalid={Boolean(fieldErrors.customerId)}
         aria-describedby={fieldErrors.customerId ? 'customerId-err' : undefined} onChange={(e) => setCustomerId(e.target.value)} />

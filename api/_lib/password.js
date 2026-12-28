@@ -127,10 +127,19 @@ export function hashRecoveryKey(key) {
 
 // ---- Customer IDs -------------------------------------------------------------
 
-/** What a customer typed → "NS-XXXX-XXXX", or null when it cannot be a customer ID. */
-export function normalizeCustomerId(raw) {
-  const m = /^(?:NS)?([A-HJ-NP-Z2-9]{4})([A-HJ-NP-Z2-9]{4})$/.exec(normalizeCode(raw).slice(0, 40));
-  return m ? `NS-${m[1]}-${m[2]}` : null;
+/** What a customer typed → capitals without spaces and dashes, or null when it cannot be a customer ID. */
+export function plainCustomerId(raw) {
+  const code = typeof raw === 'string' ? normalizeCode(raw) : '';
+  return /^[A-Z0-9]{6,24}$/.test(code) ? code : null;
+}
+
+/** The ID an admin chose, as it is stored and shown: "ravi 001" → "RAVI-001". */
+export function newCustomerId(raw) {
+  const code = typeof raw === 'string' ? raw.trim().toUpperCase().replace(/[\s-]+/g, '-') : '';
+  if (code.length > 24 || !/^[A-Z0-9]+(-[A-Z0-9]+)*$/.test(code) || !plainCustomerId(code)) {
+    throw httpError(400, 'The customer ID needs 6 to 24 letters and numbers. You can use "-" between them.', 'bad-customer-id');
+  }
+  return code;
 }
 
 export { randomBase32 };
